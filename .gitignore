@@ -1,0 +1,31 @@
+# OS & editor
+.DS_Store
+Thumbs.db
+*.swp
+.vscode/
+
+# Private keys, device records & flash dumps (NEVER commit)
+*.p12
+*.jks
+*.keystore
+*.pem
+*dump*.bin
+*backup*.bin
+*read1*.bin
+*read2*.bin
+Records/
+BG02-private*
+
+# Build outputs & third-party SDK checkouts
+build/
+dist/
+*.o
+*.elf
+*.wasm
+*.apk
+*.idsig
+firmware-builds/
+e_badge_707_sdk_200/
+jieli-toolchain/
+__pycache__/
+*.pyc
