@@ -635,11 +635,22 @@ static void tony_ui_timer_cb(lv_timer_t *t)
             } else if (it->kind == 1) {
                 u32 faddr = 0, flen = 0;
                 if (tony_avi_next_frame(it, &g_tavi_cursor, &faddr, &flen) == 0) {
-                    tony_draw_flash_jpeg(faddr, flen);
+                    tony_draw_flash_avi_frame(faddr, flen);
                 }
             }
         }
     }
+}
+
+static lv_obj_t *tony_mk_blur_bg(lv_obj_t *parent)
+{
+    lv_obj_t *img = lv_img_create(parent);
+    lv_img_set_src(img, &g_tony_blur_dsc);
+    lv_img_set_zoom(img, 1536); /* 40x40 * 6 = 240x240 smooth frosted glass */
+    lv_img_set_antialias(img, true);
+    lv_obj_center(img);
+    lv_obj_add_flag(img, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    return img;
 }
 
 static lv_obj_t *tony_mk_pill(lv_obj_t *parent, int y, int w, int h, u32 bg, const char *txt, lv_event_cb_t cb, void *ud)
@@ -678,11 +689,12 @@ static void tony_ui_build(void)
     lv_obj_align(g_tlbl_gal_rx, LV_ALIGN_BOTTOM_MID, 0, -24);
     lv_obj_add_flag(g_tlbl_gal_rx, LV_OBJ_FLAG_HIDDEN);
 
-    /* 2. Radial Menu screen (8 circular icons around Tony E-Badge center, swipe right = Back) */
+    /* 2. Radial Menu screen (frosted blurred wallpaper backdrop + 8 circular icons, swipe right = Back) */
     g_tscr_menu = lv_obj_create(NULL);
     lv_obj_clear_flag(g_tscr_menu, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_style_bg_color(g_tscr_menu, lv_color_hex(0x0A1024), 0);
     lv_obj_add_event_cb(g_tscr_menu, tony_back_gesture_cb, LV_EVENT_GESTURE, NULL);
+    tony_mk_blur_bg(g_tscr_menu);
     lv_obj_t *ctr = lv_btn_create(g_tscr_menu);
     lv_obj_set_size(ctr, 84, 84);
     lv_obj_center(ctr);
@@ -724,6 +736,7 @@ static void tony_ui_build(void)
     lv_obj_clear_flag(g_tscr_shade, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_style_bg_color(g_tscr_shade, lv_color_hex(0x0B132B), 0);
     lv_obj_add_event_cb(g_tscr_shade, tony_shade_cb, LV_EVENT_GESTURE, NULL);
+    tony_mk_blur_bg(g_tscr_shade);
     g_tlbl_shade_clk = lv_label_create(g_tscr_shade);
     lv_obj_set_style_text_color(g_tlbl_shade_clk, lv_color_hex(0x7DD3FC), 0);
     lv_obj_align(g_tlbl_shade_clk, LV_ALIGN_TOP_MID, 0, 22);
@@ -738,6 +751,7 @@ static void tony_ui_build(void)
     g_tscr_games = lv_obj_create(NULL);
     lv_obj_clear_flag(g_tscr_games, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_style_bg_color(g_tscr_games, lv_color_hex(0x0A1024), 0);
+    tony_mk_blur_bg(g_tscr_games);
     g_tlbl_games_hdr = lv_label_create(g_tscr_games);
     lv_obj_set_style_text_color(g_tlbl_games_hdr, lv_color_hex(0xF472B6), 0);
     lv_obj_align(g_tlbl_games_hdr, LV_ALIGN_TOP_MID, 0, 18);
@@ -792,6 +806,7 @@ static void tony_ui_build(void)
     g_tscr_del = lv_obj_create(NULL);
     lv_obj_clear_flag(g_tscr_del, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_style_bg_color(g_tscr_del, lv_color_hex(0x0A1024), 0);
+    tony_mk_blur_bg(g_tscr_del);
     g_tlbl_del_info = lv_label_create(g_tscr_del);
     lv_obj_set_style_text_color(g_tlbl_del_info, lv_color_white(), 0);
     lv_obj_set_style_text_align(g_tlbl_del_info, LV_TEXT_ALIGN_CENTER, 0);
@@ -803,6 +818,7 @@ static void tony_ui_build(void)
     g_tscr_set = lv_obj_create(NULL);
     lv_obj_clear_flag(g_tscr_set, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_style_bg_color(g_tscr_set, lv_color_hex(0x0A1024), 0);
+    tony_mk_blur_bg(g_tscr_set);
     lv_obj_t *sh = lv_label_create(g_tscr_set);
     lv_obj_set_style_text_color(sh, lv_color_hex(0x7DD3FC), 0);
     lv_label_set_text(sh, "Tony E-Badge");
@@ -817,6 +833,7 @@ static void tony_ui_build(void)
     g_tscr_pwr = lv_obj_create(NULL);
     lv_obj_clear_flag(g_tscr_pwr, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_style_bg_color(g_tscr_pwr, lv_color_hex(0x0A1024), 0);
+    tony_mk_blur_bg(g_tscr_pwr);
     lv_obj_t *ph = lv_label_create(g_tscr_pwr);
     lv_obj_set_style_text_color(ph, lv_color_white(), 0);
     lv_label_set_text(ph, "Power");
