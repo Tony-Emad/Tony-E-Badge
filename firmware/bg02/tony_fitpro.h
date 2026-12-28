@@ -1,0 +1,598 @@
+/*
+ * Tony E-Badge — SuperBand FitPro BLE Receiver, Flash Media Store & JPEG/AVI Renderer
+ *
+ * Flash map on BG02 (LJ733_MB_V1.5, 2 MiB NOR):
+ *   0x000000..0x0F9000  PRCT (app code)       — NEVER touched here
+ *   0x0F9000..0x104000  VM                    — NEVER touched here
+ *   0x104000..0x18D000  MODE                  — NEVER touched here
+ *   0x18D000..0x1A4000  Stock RESFS header    — NEVER touched here
+ *   0x1A4000..0x1A5000  Tony Media Directory  (4 KiB, 1 sector)
+ *   0x1A5000..0x1DA000  Tony Media Storage    (212 KiB, 53 sectors)
+ *   0x1DB000..0x1FB000  OTA Loader Staging    — STRICTLY PRESERVED (120+ KiB)
+ *   0x1FD000..0x200000  EXIF / BTIF / key_mac — NEVER touched here
+ */
+#ifndef TONY_FITPRO_H
+#define TONY_FITPRO_H
+
+#include <stdint.h>
+#include <string.h>
+#include "src/extra/libs/sjpg/tjpgd.h"
+
+#define TONY_SECTOR       4096UL
+#define TONY_DIR_ADDR     0x1A4000UL
+#define TONY_DATA_BASE    0x1A5000UL
+#define TONY_DATA_END     0x1DA000UL
+#define TONY_MAX_ITEMS    6
+#define TONY_DIR_MAGIC    0x544F4E59UL  /* "TONY" */
+#define TONY_IOCTL_ERASE  200           /* IOCTL_ERASE_SECTOR */
+#define TONY_UART_TX_HDL  0x0042        /* 7E400003 NOTIFY value handle */
+#define TONY_DBG_TX_HDL   0x0048        /* 7E400005 BLE Debug Console handle */
+
+extern int tzflash_write(const void *buf, u32 len, u32 offset);
+extern int tzflash_read(void *buf, u32 len, u32 offset);
+extern int tzflash_ioctl(u32 cmd, u32 arg);
+extern void wdt_clear(void);
+extern u8 get_charge_online_flag(void);
+extern u8 get_vbat_percent(void);
+extern u16 get_vbat_value(void);
+extern u8 bt_rcsp_ble_conn_num(void);
+extern void lcd_set_draw_area(u16 xs, u16 xe, u16 ys, u16 ye);
+extern void lcd_draw_kistart(u8 *buf, u16 xs, u16 xe, u16 ys, u16 ye);
+extern void lcd_wait_busy(void);
+extern u8 g_rcsp_own_ble_addr[6];
+
+/* Shared state exported to BLE advertising & LVGL UI */
+volatile u8  g_tony_superband_mode = 1;  /* 1 = SuperBand LJ733_V1_BadgeOK, 0 = RCSP Update */
+volatile u8  g_tony_media_dirty    = 0;  /* 1 = new photo/video finished uploading */
+volatile u8  g_tony_find_active    = 0;  /* 1 = Find equipment triggered by SuperBand */
+volatile u8  g_tony_rx_active      = 0;  /* 1 = FitPro upload currently in progress */
+volatile u32 g_tony_rx_used        = 0;
+volatile u32 g_tony_rx_expected    = 0;
+volatile u32 g_tony_clock_word     = 0;  /* FitPro packed clock word from 0x12/1 */
+volatile u8  g_tony_dbg_cmd        = 0;  /* 1=ota, 2=reboot, 3=clear, 4=stat, 10..21=page */
+volatile u8  g_tony_cur_page       = 0;
+
+typedef struct {
+    u32 off;    /* absolute flash address in [TONY_DATA_BASE, TONY_DATA_END) */
+    u32 len;    /* raw media bytes (JPEG or AVI, excluding 4-byte FitPro wrapper) */
+    u32 kind;   /* 1 = MJPG AVI, 2 = JPEG 4:4:4 */
+    u32 alloc;  /* allocated bytes (4 KiB multiple) */
+} tony_media_item_t;
+
+typedef struct {
+    u32 magic;
+    u32 count;
+    tony_media_item_t items[TONY_MAX_ITEMS];
+} tony_media_dir_t;
+
+static tony_media_dir_t g_tony_dir;
+
+/* --- Safe flash helpers -------------------------------------------------- */
+static int tony_flash_erase_range(u32 addr, u32 len)
+{
+    if (addr < TONY_DIR_ADDR || addr + len > TONY_DATA_END || addr + len < addr) {
+        return -1;
+    }
+    u32 a = addr & ~(TONY_SECTOR - 1UL);
+    u32 end = (addr + len + TONY_SECTOR - 1UL) & ~(TONY_SECTOR - 1UL);
+    if (end > TONY_DATA_END) {
+        return -1;
+    }
+    for (; a < end; a += TONY_SECTOR) {
+        wdt_clear();
+        if (tzflash_ioctl(TONY_IOCTL_ERASE, a) != 0) {
+            return -1;
+        }
+    }
+    return 0;
+}
+
+static int tony_flash_write_safe(const void *buf, u32 len, u32 addr)
+{
+    if (addr < TONY_DIR_ADDR || addr + len > TONY_DATA_END || addr + len < addr) {
+        return -1;
+    }
+    wdt_clear();
+    return tzflash_write(buf, len, addr);
+}
+
+static void tony_dir_save(void)
+{
+    g_tony_dir.magic = TONY_DIR_MAGIC;
+    if (tony_flash_erase_range(TONY_DIR_ADDR, TONY_SECTOR) == 0) {
+        tony_flash_write_safe(&g_tony_dir, sizeof(g_tony_dir), TONY_DIR_ADDR);
+    }
+}
+
+static void tony_media_init(void)
+{
+    memset(&g_tony_dir, 0, sizeof(g_tony_dir));
+    tzflash_read(&g_tony_dir, sizeof(g_tony_dir), TONY_DIR_ADDR);
+    if (g_tony_dir.magic != TONY_DIR_MAGIC || g_tony_dir.count > TONY_MAX_ITEMS) {
+        memset(&g_tony_dir, 0, sizeof(g_tony_dir));
+        g_tony_dir.magic = TONY_DIR_MAGIC;
+        return;
+    }
+    /* Sanity-check every entry bounds */
+    u32 valid = 0;
+    for (u32 i = 0; i < g_tony_dir.count; i++) {
+        tony_media_item_t *it = &g_tony_dir.items[i];
+        if (it->off >= TONY_DATA_BASE && it->off + it->alloc <= TONY_DATA_END &&
+            it->len >= 16 && it->len <= it->alloc && (it->kind == 1 || it->kind == 2)) {
+            if (valid != i) {
+                g_tony_dir.items[valid] = *it;
+            }
+            valid++;
+        }
+    }
+    g_tony_dir.count = valid;
+}
+
+static u32 tony_media_next_addr(void)
+{
+    u32 top = TONY_DATA_BASE;
+    for (u32 i = 0; i < g_tony_dir.count; i++) {
+        u32 e = g_tony_dir.items[i].off + g_tony_dir.items[i].alloc;
+        if (e > top && e <= TONY_DATA_END) {
+            top = e;
+        }
+    }
+    return (top + TONY_SECTOR - 1UL) & ~(TONY_SECTOR - 1UL);
+}
+
+static u32 tony_media_free_bytes(void)
+{
+    if (g_tony_dir.count >= TONY_MAX_ITEMS) {
+        return 0;
+    }
+    u32 next = tony_media_next_addr();
+    return next < TONY_DATA_END ? (TONY_DATA_END - next) : 0;
+}
+
+static void tony_media_delete(u32 idx)
+{
+    if (idx >= g_tony_dir.count) {
+        return;
+    }
+    for (u32 i = idx; i + 1 < g_tony_dir.count; i++) {
+        g_tony_dir.items[i] = g_tony_dir.items[i + 1];
+    }
+    g_tony_dir.count--;
+    tony_dir_save();
+}
+
+static void tony_media_clear_all(void)
+{
+    g_tony_dir.count = 0;
+    tony_dir_save();
+}
+
+/* --- FitPro BLE UART Protocol (7E400002 RX / 7E400003 TX) ---------------- */
+static u8  tf_frame[560];
+static u32 tf_buffered;
+static u8  tf_reply[44];
+static u16 tf_ccc;
+static u32 tf_expected, tf_used, tf_seq, tf_status, tf_kind, tf_pending, tf_retries;
+static u32 tf_write_base, tf_write_alloc, tf_running_sum;
+static u8  tf_hdr4[4];
+
+static u32 tf_be(const u8 *p, int n)
+{
+    u32 v = 0;
+    while (n--) { v = (v << 8) | *p++; }
+    return v;
+}
+
+static u32 tf_sum(const u8 *p, u32 n)
+{
+    u32 v = 0;
+    while (n--) { v += *p++; }
+    return v;
+}
+
+static void tf_send(const u8 *data, u16 len)
+{
+    if (!tf_ccc || !len) { return; }
+    /* Split at 20 bytes so notifications work reliably at any ATT MTU (23..517) */
+    for (u16 off = 0; off < len; off += 20) {
+        u16 n = (len - off > 20) ? 20 : (len - off);
+        ble_op_att_send_data(TONY_UART_TX_HDL, (u8 *)(data + off), n, ATT_OP_NOTIFY);
+    }
+}
+
+static int tf_notif(u8 mod, u8 key, const u8 *data, int cnt)
+{
+    tf_reply[0] = 0xCD; tf_reply[1] = 0; tf_reply[2] = (u8)(5 + cnt);
+    tf_reply[3] = mod;  tf_reply[4] = 1; tf_reply[5] = key;
+    tf_reply[6] = 0;    tf_reply[7] = (u8)cnt;
+    for (int i = 0; i < cnt; i++) { tf_reply[8 + i] = data[i]; }
+    return 8 + cnt;
+}
+
+static int tf_resp(u8 cmd, u32 val)
+{
+    int n = (cmd == 2) ? 32 : (cmd == 4) ? 8 : 4;
+    tf_reply[0] = 0xCD; tf_reply[1] = 0; tf_reply[2] = (u8)(5 + n);
+    tf_reply[3] = 0x20; tf_reply[4] = 1; tf_reply[5] = cmd;
+    tf_reply[6] = 0;    tf_reply[7] = (u8)n;
+    if (cmd == 2) {
+        /* BG02 K66 / LJ733 / 240x240 / alg=4 (JPEG 4:4:4) / shortPkgLength=480 (0x01E0) */
+        static const u8 info[32] = {
+            1, 0, 0, 240, 0, 240, 3, 'K', '6', '6', 5, 'L', 'J', '7', '3', '3',
+            7, 4, 255, 254, 1, 5, 'J', 'Q', '0', '0', '1', 0, 0, 9, 1, 224
+        };
+        memcpy(tf_reply + 8, info, 32);
+    } else {
+        for (int i = n - 1; i >= 0; i--) {
+            tf_reply[8 + i] = (u8)(val & 0xFF);
+            val >>= 8;
+        }
+    }
+    return 8 + n;
+}
+
+static int tf_ack(u32 v)
+{
+    tf_status = v;
+    if (v < 1000) {
+        tf_pending = 0;
+        g_tony_rx_active = 0;
+    }
+    return tf_resp(1, v);
+}
+
+static int tf_handle_frame(u32 size)
+{
+    if (size == 8 && tf_frame[0] == 0xDC) { return 0; }
+    if (size == 5 && tf_frame[0] == 0xCD && tf_be(tf_frame + 1, 2) == 2 && tf_frame[4] == 1) { return 0; }
+    if (size < 8 || size > sizeof(tf_frame) || tf_frame[0] != 0xCD ||
+        tf_be(tf_frame + 1, 2) != size - 3 || tf_frame[4] != 1 || tf_be(tf_frame + 6, 2) != size - 8) {
+        return tf_ack(1);
+    }
+    u8 *p = tf_frame + 8;
+    u8 mod = tf_frame[3], cmd = tf_frame[5];
+    u32 n = size - 8;
+
+    if (mod == 0x1A && !n) {
+        static const u8 feat[6] = {1, 32, 0, 0, 0, 1};
+        static const u8 nm[5]   = {4, 'B', 'G', '0', '2'};
+        if (cmd == 28) { return tf_notif(0x1A, cmd, feat, 6); }
+        if (cmd == 10) { return tf_notif(0x1A, cmd, g_rcsp_own_ble_addr, 6); }
+        if (cmd == 12) { return tf_notif(0x1A, cmd, nm, 5); }
+        return 0;
+    }
+    if (mod == 0x12 || mod == 0x15) {
+        if (mod == 0x12 && cmd == 1 && n == 4) { g_tony_clock_word = tf_be(p, 4); }
+        else if (mod == 0x12 && cmd == 11 && n == 1) { g_tony_find_active = (p[0] != 0); }
+        else if (mod == 0x12 && n == 1 && (cmd == 10 || cmd == 0xFF || cmd == 21)) { /* ok */ }
+        else if (mod == 0x15 && cmd == 6 && n == 1) { /* ok */ }
+        else { return 0; }
+        tf_reply[0] = 0xDC; tf_reply[1] = 0; tf_reply[2] = 5;
+        tf_reply[3] = mod;  tf_reply[4] = cmd; tf_reply[5] = 0;
+        tf_reply[6] = (u8)(8 + n); tf_reply[7] = 1;
+        return 8;
+    }
+    if (mod == 0x20 && !n) {
+        if (cmd == 3) {
+            u32 sz = g_tony_dir.count ? g_tony_dir.items[g_tony_dir.count - 1].len : 24576;
+            u8 data[10] = {1, 8, 0, 0, 0x15, 0xA2, 15, (u8)(sz >> 16), (u8)(sz >> 8), (u8)sz};
+            return tf_notif(0x20, 3, data, 10);
+        }
+        if (cmd == 2 || cmd == 4 || cmd == 1) {
+            return tf_resp(cmd, cmd == 4 ? tony_media_free_bytes() : tf_status);
+        }
+        return 0;
+    }
+    if (mod != 0x1F) { return 0; }
+
+    if (cmd == 2) { /* Dial Start */
+        if (get_charge_online_flag()) { return tf_ack(4); }
+        if (n != 17 || tf_be(p, 4) != 5538 || (p[4] != 1 && p[4] != 2) || p[5] != 8) {
+            return tf_ack(1);
+        }
+        u32 exp = tf_be(p + 9, 4);
+        if (exp < 16) { return tf_ack(1); }
+        u32 need_alloc = ((exp + TONY_SECTOR - 1UL) & ~(TONY_SECTOR - 1UL));
+        if (g_tony_dir.count >= TONY_MAX_ITEMS || need_alloc > tony_media_free_bytes()) {
+            /* If full, auto-recycle space cleanly so user can always upload new media */
+            if (need_alloc <= (TONY_DATA_END - TONY_DATA_BASE)) {
+                g_tony_dir.count = 0;
+            } else {
+                return tf_ack(5);
+            }
+        }
+        u32 base = tony_media_next_addr();
+        if (base + need_alloc > TONY_DATA_END) { return tf_ack(5); }
+        if (tony_flash_erase_range(base, need_alloc) != 0) { return tf_ack(1); }
+        tf_write_base  = base;
+        tf_write_alloc = need_alloc;
+        tf_expected    = exp;
+        tf_kind        = p[4];
+        tf_used        = 0;
+        tf_seq         = 0;
+        tf_retries     = 0;
+        tf_running_sum = 0;
+        tf_pending     = 1;
+        g_tony_rx_active   = 1;
+        g_tony_rx_used     = 0;
+        g_tony_rx_expected = exp;
+        return tf_ack(1000);
+    }
+    if (!tf_pending) { return tf_ack(1); }
+
+    if (cmd == 1) { /* Dial Data chunk */
+        if (n <= 6) { return tf_ack(1); }
+        u32 s = tf_be(p, 2);
+        u32 cs = tf_sum(p, n - 4);
+        u32 want = tf_be(p + n - 4, 4);
+        if (cs != want) {
+            if (++tf_retries > 8) { return tf_ack(1); }
+            return tf_ack(1000 + tf_seq);
+        }
+        if (s == tf_seq && tf_seq > 0) { return tf_ack(1000 + tf_seq); }
+        if (s != tf_seq + 1) {
+            if (++tf_retries > 8) { return tf_ack(1); }
+            return tf_ack(1000 + tf_seq);
+        }
+        u32 dlen = n - 6;
+        if (dlen > tf_expected - tf_used) { return tf_ack(1); }
+        tf_retries = 0;
+        const u8 *dp = p + 2;
+        tf_running_sum += tf_sum(dp, dlen);
+        /* Capture 4-byte length prefix, write raw media bytes starting at tf_write_base */
+        for (u32 i = 0; i < dlen && tf_used + i < 4; i++) {
+            tf_hdr4[tf_used + i] = dp[i];
+        }
+        u32 skip = (tf_used < 4) ? (4 - tf_used) : 0;
+        if (dlen > skip) {
+            u32 media_off = (tf_used + skip) - 4;
+            if (tony_flash_write_safe(dp + skip, dlen - skip, tf_write_base + media_off) != 0) {
+                return tf_ack(1);
+            }
+        }
+        tf_used += dlen;
+        tf_seq++;
+        g_tony_rx_used = tf_used;
+        return tf_ack(1000 + tf_seq);
+    }
+
+    if (cmd == 3) { /* Dial Finish */
+        if (n != 4 || tf_used != tf_expected) { return tf_ack(1); }
+        u32 mlen = tf_be(tf_hdr4, 4);
+        if (mlen != tf_used - 4 || tf_running_sum != tf_be(p, 4)) { return tf_ack(1); }
+        u8 head[16], tail[2];
+        tzflash_read(head, 16, tf_write_base);
+        tzflash_read(tail, 2, tf_write_base + mlen - 2);
+        if (tf_kind == 2) {
+            if (head[0] != 0xFF || head[1] != 0xD8 || tail[0] != 0xFF || tail[1] != 0xD9) {
+                return tf_ack(1);
+            }
+        } else {
+            if (tf_be(head, 4) != 0x52494646UL || tf_be(head + 8, 4) != 0x41564920UL) {
+                return tf_ack(1);
+            }
+        }
+        if (g_tony_dir.count < TONY_MAX_ITEMS) {
+            tony_media_item_t *it = &g_tony_dir.items[g_tony_dir.count++];
+            it->off   = tf_write_base;
+            it->len   = mlen;
+            it->kind  = tf_kind;
+            it->alloc = tf_write_alloc;
+            tony_dir_save();
+        }
+        g_tony_media_dirty = 1;
+        return tf_ack(2);
+    }
+    return tf_ack(1);
+}
+
+void tony_fitpro_ccc_set(u16 ccc)
+{
+    tf_ccc = ccc;
+    if (!ccc) {
+        tf_buffered = tf_pending = tf_retries = 0;
+        g_tony_rx_active = 0;
+    }
+}
+
+void tony_fitpro_rx(const u8 *data, u16 len)
+{
+    if (!data || !len) { return; }
+    if (tf_buffered + len > sizeof(tf_frame)) {
+        tf_buffered = 0;
+        return;
+    }
+    memcpy(tf_frame + tf_buffered, data, len);
+    tf_buffered += len;
+    while (tf_buffered >= 3) {
+        if (tf_frame[0] != 0xCD && tf_frame[0] != 0xDC) {
+            tf_buffered = 0;
+            return;
+        }
+        u32 want = tf_be(tf_frame + 1, 2) + 3;
+        if (want < 5 || want > sizeof(tf_frame)) {
+            tf_buffered = 0;
+            return;
+        }
+        if (tf_buffered < want) { return; }
+        int out = tf_handle_frame(want);
+        u32 left = tf_buffered - want;
+        if (left) { memmove(tf_frame, tf_frame + want, left); }
+        tf_buffered = left;
+        if (out > 0) { tf_send(tf_reply, (u16)out); }
+    }
+}
+
+/* --- Direct-to-LCD JPEG / MJPG AVI Renderer (TJpgDec, ~3.5 KiB RAM) ------ */
+typedef struct {
+    u32 flash_addr;
+    u32 len;
+    u32 pos;
+} tony_jpg_src_t;
+
+static size_t tony_jpg_in(JDEC *jd, uint8_t *buf, size_t nbyte)
+{
+    tony_jpg_src_t *s = (tony_jpg_src_t *)jd->device;
+    if (s->pos >= s->len) { return 0; }
+    u32 rem = s->len - s->pos;
+    if (nbyte > rem) { nbyte = rem; }
+    if (buf) { tzflash_read(buf, (u32)nbyte, s->flash_addr + s->pos); }
+    s->pos += (u32)nbyte;
+    return nbyte;
+}
+
+static int tony_jpg_out(JDEC *jd, void *bitmap, JRECT *rect)
+{
+    (void)jd;
+    if (rect->right < 240 && rect->bottom < 240) {
+        lcd_set_draw_area(rect->left, rect->right, rect->top, rect->bottom);
+        lcd_draw_kistart((u8 *)bitmap, rect->left, rect->right, rect->top, rect->bottom);
+        lcd_wait_busy();
+    }
+    return 1;
+}
+
+static int tony_draw_flash_jpeg(u32 flash_addr, u32 len)
+{
+    void *pool = lv_mem_alloc(3200);
+    if (!pool) { return -1; }
+    JDEC jd;
+    tony_jpg_src_t src = { .flash_addr = flash_addr, .len = len, .pos = 0 };
+    JRESULT r = jd_prepare(&jd, tony_jpg_in, pool, 3200, &src);
+    if (r == JDR_OK) {
+        wdt_clear();
+        r = jd_decomp(&jd, tony_jpg_out, 0);
+    }
+    lv_mem_free(pool);
+    return (r == JDR_OK) ? 0 : -1;
+}
+
+/* Find next '00dc'/'00db' JPEG frame inside an AVI stored in flash */
+static int tony_avi_next_frame(const tony_media_item_t *it, u32 *cursor, u32 *out_addr, u32 *out_len)
+{
+    u32 pos = *cursor;
+    if (pos < 12 || pos + 8 >= it->len) { pos = 12; }
+    for (int tries = 0; tries < 2; tries++) {
+        u8 buf[64];
+        while (pos + 10 < it->len) {
+            wdt_clear();
+            u32 chunk = (it->len - pos > 64) ? 64 : (it->len - pos);
+            tzflash_read(buf, chunk, it->off + pos);
+            for (u32 i = 0; i + 10 <= chunk; i++) {
+                if (buf[i] == '0' && buf[i + 1] == '0' && buf[i + 2] == 'd' &&
+                    (buf[i + 3] == 'c' || buf[i + 3] == 'b')) {
+                    u32 flen = (u32)buf[i + 4] | ((u32)buf[i + 5] << 8) |
+                               ((u32)buf[i + 6] << 16) | ((u32)buf[i + 7] << 24);
+                    if (flen >= 16 && pos + i + 8 + flen <= it->len &&
+                        buf[i + 8] == 0xFF && buf[i + 9] == 0xD8) {
+                        *out_addr = it->off + pos + i + 8;
+                        *out_len  = flen;
+                        *cursor   = pos + i + 8 + flen + (flen & 1);
+                        return 0;
+                    }
+                }
+            }
+            pos += (chunk > 10) ? (chunk - 10) : chunk;
+        }
+        pos = 12; /* wrap around to loop AVI */
+    }
+    return -1;
+}
+
+/* --- Wireless BLE Debug Console (7E400005, < 600 bytes RAM) -------------- */
+#define TONY_DBG_RING_SZ 512
+static char g_tony_dbg_ring[TONY_DBG_RING_SZ];
+static u16  g_tony_dbg_pos;
+static u16  g_tony_dbg_ccc;
+
+void tony_dbg_ccc_set(u16 ccc) { g_tony_dbg_ccc = ccc; }
+
+static void tony_dbg_send_raw(const char *s, u16 len)
+{
+    if (!g_tony_dbg_ccc || !len) { return; }
+    if (len > 120) { len = 120; }
+    ble_op_att_send_data(TONY_DBG_TX_HDL, (u8 *)s, len, ATT_OP_AUTO_READ_CCC);
+}
+
+static void tony_dbg_log(const char *fmt, ...)
+{
+    char line[96];
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(line, sizeof(line) - 2, fmt, ap);
+    va_end(ap);
+    if (n <= 0) { return; }
+    if (n > (int)sizeof(line) - 2) { n = (int)sizeof(line) - 2; }
+    line[n++] = '\n';
+    line[n] = '\0';
+    for (int i = 0; i < n; i++) {
+        g_tony_dbg_ring[g_tony_dbg_pos] = line[i];
+        g_tony_dbg_pos = (u16)((g_tony_dbg_pos + 1) % TONY_DBG_RING_SZ);
+    }
+    tony_dbg_send_raw(line, (u16)n);
+}
+
+u16 tony_dbg_read(u16 offset, u8 *buf, u16 max_len)
+{
+    char snap[120];
+    int n = snprintf(snap, sizeof(snap),
+        "TONY v1.0 BAT=%u%%(%umV) CHG=%u MEDIA=%u/%u FREE=%uK PAGE=%u BLE=%u RX=%u",
+        (unsigned)get_vbat_percent(), (unsigned)get_vbat_value(),
+        (unsigned)get_charge_online_flag(),
+        (unsigned)g_tony_dir.count, (unsigned)TONY_MAX_ITEMS,
+        (unsigned)(tony_media_free_bytes() / 1024UL),
+        (unsigned)g_tony_cur_page, (unsigned)bt_rcsp_ble_conn_num(),
+        (unsigned)g_tony_rx_active);
+    if (n < 0) { return 0; }
+    if (offset >= (u16)n) { return 0; }
+    u16 rem = (u16)n - offset;
+    if (!buf) { return rem; }
+    if (rem > max_len) { rem = max_len; }
+    memcpy(buf, snap + offset, rem);
+    return rem;
+}
+
+void tony_dbg_rx(const u8 *data, u16 len)
+{
+    if (!data || !len) { return; }
+    char cmd[32];
+    u16 n = len < sizeof(cmd) - 1 ? len : sizeof(cmd) - 1;
+    memcpy(cmd, data, n);
+    while (n > 0 && (cmd[n - 1] == '\r' || cmd[n - 1] == '\n' || cmd[n - 1] == ' ')) { n--; }
+    cmd[n] = '\0';
+    if (!strcmp(cmd, "stat")) {
+        g_tony_dbg_cmd = 4;
+    } else if (!strcmp(cmd, "log")) {
+        /* Dump circular buffer in chunks */
+        char chunk[96];
+        u16 idx = g_tony_dbg_pos;
+        u16 out = 0;
+        for (u16 i = 0; i < TONY_DBG_RING_SZ; i++) {
+            char c = g_tony_dbg_ring[(idx + i) % TONY_DBG_RING_SZ];
+            if (!c) { continue; }
+            chunk[out++] = c;
+            if (out >= sizeof(chunk) || c == '\n') {
+                tony_dbg_send_raw(chunk, out);
+                out = 0;
+            }
+        }
+        if (out) { tony_dbg_send_raw(chunk, out); }
+    } else if (!strcmp(cmd, "ota")) {
+        tony_dbg_log("CMD: entering BG02 UPDATE (AE00)");
+        g_tony_dbg_cmd = 1;
+    } else if (!strcmp(cmd, "reboot")) {
+        tony_dbg_log("CMD: rebooting");
+        g_tony_dbg_cmd = 2;
+    } else if (!strcmp(cmd, "clear")) {
+        tony_dbg_log("CMD: clearing media");
+        g_tony_dbg_cmd = 3;
+    } else if (!strncmp(cmd, "page ", 5)) {
+        int p = cmd[5] - '0';
+        if (cmd[6] >= '0' && cmd[6] <= '9') { p = p * 10 + (cmd[6] - '0'); }
+        if (p >= 0 && p <= 11) { g_tony_dbg_cmd = (u8)(10 + p); }
+    } else {
+        tony_dbg_log("ERR unknown cmd: %s (try: stat|log|ota|clear|page N|reboot)", cmd);
+    }
+}
+
+#endif /* TONY_FITPRO_H */
