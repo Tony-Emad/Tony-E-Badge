@@ -442,10 +442,9 @@ typedef struct {
     u32 flash_addr;
     u32 len;
     u32 pos;
-    u16 *strip[2];   /* 2x 240x8 ping-pong strip buffers (7680 B total temp) for parallel DMA */
-    u8   strip_idx;
+    u16 *strip;      /* 240x16 full-width strip buffer (7680 B temp) for 15 fast DMA bursts */
     int  strip_y;    /* top y of current buffered strip (-1 = empty) */
-    int  strip_h;    /* height of current buffered strip (<= 8 or 16) */
+    int  strip_h;    /* height of current buffered strip (8 or 16) */
     u8   capture_blur;
 } tony_jpg_src_t;
 
@@ -465,15 +464,13 @@ static size_t tony_jpg_in(JDEC *jd, uint8_t *buf, size_t nbyte)
 
 static void tony_flush_strip(tony_jpg_src_t *s)
 {
-    u16 *cur = s->strip[s->strip_idx];
-    if (!cur || s->strip_y < 0 || s->strip_h <= 0) { return; }
+    if (!s->strip || s->strip_y < 0 || s->strip_h <= 0) { return; }
     int y2 = s->strip_y + s->strip_h - 1;
     if (y2 >= 240) { y2 = 239; }
-    /* Ping-pong DMA: wait for PREVIOUS strip DMA, kick off CURRENT strip, swap buffers! */
     lcd_wait_busy();
     lcd_set_draw_area(0, 239, (u16)s->strip_y, (u16)y2);
-    lcd_draw_kistart((u8 *)cur, 0, 239, (u16)s->strip_y, (u16)y2);
-    s->strip_idx ^= 1;
+    lcd_draw_kistart((u8 *)s->strip, 0, 239, (u16)s->strip_y, (u16)y2);
+    lcd_wait_busy();
     s->strip_y = -1;
 }
 
@@ -536,17 +533,16 @@ static int tony_jpg_out(JDEC *jd, void *bitmap, JRECT *rect)
         }
     }
 
-    /* Fast ping-pong strip accumulation (2x 240x8 or 1x 240x16): parallel CPU decode + SPI DMA */
-    u16 *cur = s->strip[s->strip_idx];
-    if (cur && h <= 8) {
+    /* Fast full-width 240x16 strip accumulation (handles both 8x8 4:4:4 and 16x16 4:2:0 JPEGs) */
+    if (s->strip && h <= 16) {
         if (s->strip_y != rect->top) {
-            if (s->strip_y >= 0) { tony_flush_strip(s); cur = s->strip[s->strip_idx]; }
+            if (s->strip_y >= 0) { tony_flush_strip(s); }
             s->strip_y = rect->top;
             s->strip_h = h;
         }
         int cw = (rect->left + w > 240) ? (240 - rect->left) : w;
         for (int r = 0; r < h; r++) {
-            memcpy(&cur[r * 240 + rect->left], &src[r * w], (size_t)cw * 2);
+            memcpy(&s->strip[r * 240 + rect->left], &src[r * w], (size_t)cw * 2);
         }
         if (rect->right >= 239) {
             tony_flush_strip(s);
@@ -567,24 +563,20 @@ static int tony_draw_jpeg_common(const u8 *mem_ptr, u32 flash_addr, u32 len, u8 
 {
     void *pool = lv_mem_alloc(3200);
     if (!pool) { return -1; }
-    u16 *s0 = (u16 *)lv_mem_alloc(240 * 8 * 2);
-    u16 *s1 = (u16 *)lv_mem_alloc(240 * 8 * 2);
+    u16 *strip = (u16 *)lv_mem_alloc(240 * 16 * 2);
     JDEC jd;
     tony_jpg_src_t src = {
         .mem_ptr = mem_ptr, .flash_addr = flash_addr, .len = len, .pos = 0,
-        .strip = { s0, s1 ? s1 : s0 }, .strip_idx = 0, .strip_y = -1, .strip_h = 0,
-        .capture_blur = capture_blur
+        .strip = strip, .strip_y = -1, .strip_h = 0, .capture_blur = capture_blur
     };
     JRESULT r = jd_prepare(&jd, tony_jpg_in, pool, 3200, &src);
     if (r == JDR_OK) {
         wdt_clear();
         r = jd_decomp(&jd, tony_jpg_out, 0);
         tony_flush_strip(&src);
-        lcd_wait_busy(); /* ensure final ping-pong strip finishes before freeing */
         if (r == JDR_OK && capture_blur) { tony_blur_finish(); }
     }
-    if (s1) { lv_mem_free(s1); }
-    if (s0) { lv_mem_free(s0); }
+    if (strip) { lv_mem_free(strip); }
     lv_mem_free(pool);
     return (r == JDR_OK) ? 0 : -1;
 }

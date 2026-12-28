@@ -83,9 +83,6 @@ static void tony_show_gallery(void)
 {
     g_thist_sp = 0;
     tony_show_page_raw(TONY_PAGE_GALLERY, 0);
-    lv_refr_now(NULL);
-    g_tmedia_need_draw = 0;
-    tony_draw_current_media();
 }
 static void tony_show_settings(void) { tony_show_page_raw(TONY_PAGE_SETTINGS, 0); }
 
@@ -450,11 +447,15 @@ static void tony_show_page_raw(tony_page_t p, u8 push_hist)
     g_tpage = p;
     g_tony_cur_page = (u8)p;
     tony_dbg_log("PAGE -> %u", (unsigned)p);
-    g_tmedia_need_draw = (p == TONY_PAGE_GALLERY || p == TONY_PAGE_SLIDESHOW);
     g_tavi_cursor = 12;
     g_tslide_ms = timer_get_ms();
     if (p == TONY_PAGE_GALLERY || p == TONY_PAGE_SLIDESHOW) {
         lv_scr_load(g_tscr_gal);
+        /* Flush LVGL's clean black gallery screen FIRST so it clears dirty flags and
+         * NEVER paints over our JPEG photo afterwards (fixes wake-to-black & snow!). */
+        lv_refr_now(NULL);
+        g_tmedia_need_draw = 0;
+        tony_draw_current_media();
     } else if (p == TONY_PAGE_MENU) {
         char clk[16]; tony_fmt_clock(clk, sizeof(clk));
         lv_label_set_text_fmt(g_tlbl_menu_clk, "Tony\nE-Badge\n%s", clk);
@@ -714,10 +715,11 @@ static void tony_ui_build(void)
 {
     tony_media_init();
 
-    /* 1. Gallery / Home screen (transparent bg so exiting Menu never flashes black before photo) */
+    /* 1. Gallery / Home screen (solid opaque black so LVGL never flushes uninitialized snow) */
     g_tscr_gal = lv_obj_create(NULL);
     lv_obj_clear_flag(g_tscr_gal, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_set_style_bg_opa(g_tscr_gal, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_bg_opa(g_tscr_gal, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(g_tscr_gal, lv_color_black(), 0);
     lv_obj_add_event_cb(g_tscr_gal, tony_gal_gesture_cb, LV_EVENT_GESTURE, NULL);
     lv_obj_add_event_cb(g_tscr_gal, tony_gal_tap_cb, LV_EVENT_SHORT_CLICKED, NULL);
     g_tlbl_gal_rx = lv_label_create(g_tscr_gal);

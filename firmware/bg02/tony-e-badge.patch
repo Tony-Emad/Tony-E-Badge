@@ -288,7 +288,7 @@ index 28f0935..eedd6b9 100644
  /*GIF decoder library*/
  #define LV_USE_GIF 0
 diff --git a/SDK/apps/common/ui/lvgl_v8/lvgl_main.c b/SDK/apps/common/ui/lvgl_v8/lvgl_main.c
-index 2b1521c..b9604e3 100644
+index 2b1521c..affdc57 100644
 --- a/SDK/apps/common/ui/lvgl_v8/lvgl_main.c
 +++ b/SDK/apps/common/ui/lvgl_v8/lvgl_main.c
 @@ -1072,7 +1072,11 @@ static lv_obj_t *g_settings_btns[3];   /* "Update", "Brightness", "< Back" */
@@ -315,7 +315,133 @@ index 2b1521c..b9604e3 100644
  /* 1 while the Mouse screen is open: BLE advertises its name as "EC-MOUSE" instead of
   * "EC-BADGE". Read by rcsp_make_set_rsp_data() (ble_rcsp_adv.c). */
  volatile u8 g_badge_mouse_mode;
-@@ -1463,8 +1472,15 @@ static void badge_charge_screen_exit(void)
+@@ -1175,6 +1184,8 @@ static volatile u8 g_scanner_list_needs_update = 0;
+ #define BADGE_BTN_LONG_MS        600
+ #define BADGE_BTN_LOCK_MS        2000
+ static lv_obj_t *g_charge_scr;
++static lv_obj_t *g_charge_ring;        /* glowing outer circle ring */
++static lv_obj_t *g_charge_fill;        /* dynamic battery progress fill bar */
+ static lv_obj_t *g_charge_lbl;         /* the big "NN%" */
+ static lv_obj_t *g_charge_status_lbl;  /* "CHARGING" / "CHARGED" under it */
+ static u8 g_charge_active = 0;         /* charge screen currently owns the display */
+@@ -1366,13 +1377,22 @@ static void badge_charge_render(void)
+     extern u8 get_vbat_percent(void);
+     extern u8 get_charge_full_flag(void);
+     if (!g_charge_lbl) { return; }
+-    lv_label_set_text_fmt(g_charge_lbl, "%u%%", get_vbat_percent());
+-    /* The raw millivolts were shown here while the gauge was under suspicion (the curve is
+-     * flat in the middle -- 30 mV per 10% between 20% and 50% -- so the percentage alone
+-     * cannot tell a flat cell from a mis-scaled ADC). That question is settled: the reading
+-     * tracks the curve correctly. get_vbat_value() is one line away if it is ever needed
+-     * again -- see docs/dg01-protocol.md §13. */
+-    lv_label_set_text(g_charge_status_lbl, get_charge_full_flag() ? "CHARGED" : "CHARGING");
++    u8 pct = get_vbat_percent();
++    if (pct > 100) { pct = 100; }
++    u8 full = get_charge_full_flag();
++    u32 col = full ? 0x38BDF8 : (pct < 20 ? 0xF59E0B : 0x22C55E);
++    if (g_charge_ring) {
++        lv_obj_set_style_border_color(g_charge_ring, lv_color_hex(col), 0);
++    }
++    if (g_charge_fill) {
++        int fw = (int)pct * 120 / 100;
++        if (fw < 8 && pct > 0) { fw = 8; }
++        lv_obj_set_width(g_charge_fill, fw);
++        lv_obj_set_style_bg_color(g_charge_fill, lv_color_hex(col), 0);
++    }
++    lv_label_set_text_fmt(g_charge_lbl, "%u%%", pct);
++    lv_label_set_text(g_charge_status_lbl, full ? "FULLY CHARGED" : "CHARGING");
++    lv_obj_set_style_text_color(g_charge_status_lbl, lv_color_hex(col), 0);
+ }
+ 
+ /* Park the ENTIRE UI on the black charge screen: backlight off, radio off. The BLE
+@@ -1401,32 +1421,70 @@ static void badge_charge_screen_enter(void)
+     if (!g_charge_scr) {
+         g_charge_scr = lv_obj_create(NULL);
+         lv_obj_clear_flag(g_charge_scr, LV_OBJ_FLAG_SCROLLABLE);
+-        lv_obj_set_style_bg_color(g_charge_scr, lv_color_black(), 0);
++        lv_obj_set_style_bg_color(g_charge_scr, lv_color_hex(0x050914), 0);
+         lv_obj_set_style_bg_opa(g_charge_scr, LV_OPA_COVER, 0);
+-        /* A centered flex column keeps BOTH labels on the screen center even as the %
+-         * text changes width ("7%" -> "100%"): the main axis (column) and the cross
+-         * axis center the row, and the labels recenter automatically on size change
+-         * instead of drifting right like a one-shot lv_obj_center would. */
+-        lv_obj_set_layout(g_charge_scr, LV_LAYOUT_FLEX);
+-        lv_obj_set_flex_flow(g_charge_scr, LV_FLEX_FLOW_COLUMN);
+-        lv_obj_set_flex_align(g_charge_scr, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+-        lv_obj_set_style_pad_row(g_charge_scr, 28, 0);
++
++        /* Sleek glowing outer circle ring */
++        g_charge_ring = lv_obj_create(g_charge_scr);
++        lv_obj_set_size(g_charge_ring, 212, 212);
++        lv_obj_center(g_charge_ring);
++        lv_obj_clear_flag(g_charge_ring, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
++        lv_obj_set_style_radius(g_charge_ring, LV_RADIUS_CIRCLE, 0);
++        lv_obj_set_style_bg_color(g_charge_ring, lv_color_hex(0x091224), 0);
++        lv_obj_set_style_bg_opa(g_charge_ring, LV_OPA_COVER, 0);
++        lv_obj_set_style_border_width(g_charge_ring, 5, 0);
++        lv_obj_set_style_border_color(g_charge_ring, lv_color_hex(0x22C55E), 0);
++        lv_obj_set_style_shadow_width(g_charge_ring, 0, 0);
++
++        /* Lightning bolt icon */
++        lv_obj_t *bolt = lv_label_create(g_charge_scr);
++        lv_label_set_text(bolt, LV_SYMBOL_CHARGE);
++        lv_obj_set_style_text_color(bolt, lv_color_hex(0x4ADE80), 0);
++        lv_obj_align(bolt, LV_ALIGN_CENTER, 0, -56);
++
++        /* Big crisp battery % */
+         g_charge_lbl = lv_label_create(g_charge_scr);
+-        lv_obj_set_style_text_color(g_charge_lbl, lv_color_hex(0x40FF80), 0);
++        lv_obj_set_style_text_color(g_charge_lbl, lv_color_white(), 0);
+         lv_obj_set_style_text_align(g_charge_lbl, LV_TEXT_ALIGN_CENTER, 0);
+         lv_obj_set_style_text_font(g_charge_lbl, &lv_font_montserrat_36, 0);
+-        /* Letter spacing widens the printed text. */
+-        lv_obj_set_style_text_letter_space(g_charge_lbl, 4, 0);
++        lv_obj_align(g_charge_lbl, LV_ALIGN_CENTER, 0, -18);
++
++        /* Sleek rounded progress bar track + live fill */
++        lv_obj_t *trk = lv_obj_create(g_charge_scr);
++        lv_obj_set_size(trk, 126, 14);
++        lv_obj_align(trk, LV_ALIGN_CENTER, 0, 18);
++        lv_obj_clear_flag(trk, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
++        lv_obj_set_style_radius(trk, 7, 0);
++        lv_obj_set_style_bg_color(trk, lv_color_hex(0x1E293B), 0);
++        lv_obj_set_style_border_width(trk, 0, 0);
++        lv_obj_set_style_pad_all(trk, 0, 0);
++
++        g_charge_fill = lv_obj_create(trk);
++        lv_obj_set_size(g_charge_fill, 60, 10);
++        lv_obj_align(g_charge_fill, LV_ALIGN_LEFT_MID, 3, 0);
++        lv_obj_clear_flag(g_charge_fill, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
++        lv_obj_set_style_radius(g_charge_fill, 5, 0);
++        lv_obj_set_style_bg_color(g_charge_fill, lv_color_hex(0x22C55E), 0);
++        lv_obj_set_style_border_width(g_charge_fill, 0, 0);
++
++        /* Status label */
+         g_charge_status_lbl = lv_label_create(g_charge_scr);
+-        lv_obj_set_style_text_color(g_charge_status_lbl, lv_color_hex(0xC0C0C0), 0);
++        lv_obj_set_style_text_color(g_charge_status_lbl, lv_color_hex(0x4ADE80), 0);
+         lv_obj_set_style_text_align(g_charge_status_lbl, LV_TEXT_ALIGN_CENTER, 0);
+-        lv_obj_set_style_text_font(g_charge_status_lbl, &lv_font_montserrat_36, 0);
+-        lv_obj_set_style_text_letter_space(g_charge_status_lbl, 4, 0);
++        lv_obj_align(g_charge_status_lbl, LV_ALIGN_CENTER, 0, 42);
++
++        /* Subtle brand footer */
++        lv_obj_t *brand = lv_label_create(g_charge_scr);
++        lv_label_set_text(brand, "Tony E-Badge");
++        lv_obj_set_style_text_color(brand, lv_color_hex(0x64748B), 0);
++        lv_obj_align(brand, LV_ALIGN_CENTER, 0, 66);
+     }
+     lv_scr_load(g_charge_scr);
+     badge_charge_render();
+     extern int lcd_drv_backlight_ctrl(u8 percent);
+-    lcd_drv_backlight_ctrl(0);   /* black charge screen; a key peeks the % */
++    lcd_drv_backlight_ctrl(60);  /* show charging ring for 5s on plug-in, then auto-dim */
++    g_charge_bkl_on = 1;
++    g_charge_bkl_ms = timer_get_ms();
+ }
+ 
+ /* Per-loop servicing while the charge screen owns the display. Returns 1 while the
+@@ -1463,8 +1521,15 @@ static void badge_charge_screen_exit(void)
      g_charge_active = 0;
      g_charge_waiting = 0;
      g_charge_bkl_on = 0;
@@ -331,7 +457,7 @@ index 2b1521c..b9604e3 100644
      extern int lcd_drv_backlight_ctrl(u8 percent);
      lcd_drv_backlight_ctrl(g_bright_pct[g_bright_idx]);   /* restore saved brightness */
  }
-@@ -1544,7 +1560,18 @@ static void badge_lock_enter(void)
+@@ -1544,7 +1609,18 @@ static void badge_lock_enter(void)
      if (g_kp_group) { lv_group_remove_all_objs(g_kp_group); g_kp_single = 0; }  /* keys do nothing on the lock image */
      lv_scr_load(g_lock_scr);      /* parks on the image screen (not drawn — the panel goes to sleep) */
      badge_touch_set_enable(0);    /* stops touch polling (power saving) */
@@ -350,7 +476,7 @@ index 2b1521c..b9604e3 100644
  }
  
  static void badge_lock_wake(void)
-@@ -1554,12 +1581,24 @@ static void badge_lock_wake(void)
+@@ -1554,12 +1630,24 @@ static void badge_lock_wake(void)
      extern int lcd_drv_backlight_ctrl(u8 percent);
      extern void badge_touch_set_enable(u8 en);
      printf("lock: wake -> image\n");
@@ -375,7 +501,7 @@ index 2b1521c..b9604e3 100644
  }
  
  /* Any swipe on the lock image opens the menu. */
-@@ -1747,21 +1786,37 @@ static void bg02_power_cb(lv_event_t *e)
+@@ -1747,21 +1835,37 @@ static void bg02_power_cb(lv_event_t *e)
  }
  
  /* Called by the UI task after LVGL has returned from the input event. */
@@ -420,7 +546,7 @@ index 2b1521c..b9604e3 100644
      ble_off();
      if (get_charge_online_flag() || g_badge_adkey_kv != NO_KEY) { return; }
      if (get_vm_ram_storage_enable() || get_vm_ram_storage_in_irq_enable()) {
-@@ -1811,9 +1866,14 @@ static void bg02_power_tick(void)
+@@ -1811,9 +1915,14 @@ static void bg02_power_tick(void)
   * admission with Back in the UI task. Never call LVGL from RCSP. */
  u8 bg02_update_try_begin(void)
  {
@@ -437,7 +563,7 @@ index 2b1521c..b9604e3 100644
      local_irq_enable();
      return ready;
  }
-@@ -1894,10 +1954,20 @@ static void update_back_cb(lv_event_t *e)
+@@ -1894,10 +2003,20 @@ static void update_back_cb(lv_event_t *e)
      }
      g_on_update_scr = 0;
  #endif
@@ -458,7 +584,7 @@ index 2b1521c..b9604e3 100644
  }
  
  static void settings_open_cb(lv_event_t *e)
-@@ -2653,6 +2723,9 @@ static void badge_menu_build(void)
+@@ -2653,6 +2772,9 @@ static void badge_menu_build(void)
      }
      kp_set_menu();
  }
@@ -468,7 +594,7 @@ index 2b1521c..b9604e3 100644
  #endif
  
  _WEAK_ void jl_gui_init(void)
-@@ -2662,7 +2735,21 @@ _WEAK_ void jl_gui_init(void)
+@@ -2662,7 +2784,21 @@ _WEAK_ void jl_gui_init(void)
       * touch off, so the badge powers on black (no RGB splash). A hardware key wakes it to the
       * lock image; a swipe opens the menu; the menu's "Lock" button returns here. */
      badge_menu_build();
@@ -491,7 +617,7 @@ index 2b1521c..b9604e3 100644
      /* DG01 and BG02 boot with the display on. DG01 rationale follows.
       *
       * This board has a single button (PB7) and its wake path has never been exercised on
-@@ -2854,14 +2941,25 @@ static void lvgl_main_task(void *priv)
+@@ -2854,14 +2990,25 @@ static void lvgl_main_task(void *priv)
              }
              /* Lock / screensaver control + hardware buttons. */
              if (g_badge_locked) {
@@ -520,7 +646,7 @@ index 2b1521c..b9604e3 100644
              /* Not suspended: edge-detect the two hardware buttons for lock control.
               *   - Lock image: Button 1 (back) = suspend; Button 2 (other) = unlock -> menu.
               *   - Menu:       Button 1 (back) = lock (shows the image, the display stays on). */
-@@ -2871,22 +2969,22 @@ static void lvgl_main_task(void *priv)
+@@ -2871,22 +3018,22 @@ static void lvgl_main_task(void *priv)
                  u8 ev = g_badge_btn_ev;
                  if (ev) {
                      g_badge_btn_ev = 0;
@@ -559,7 +685,7 @@ index 2b1521c..b9604e3 100644
                          }
                      }
                  }
-@@ -2948,6 +3046,7 @@ static void lvgl_main_task(void *priv)
+@@ -2948,6 +3095,7 @@ static void lvgl_main_task(void *priv)
                  if (g_badge_update_active != upd_shown) {
                      upd_shown = g_badge_update_active;
                      if (g_badge_update_active) {
