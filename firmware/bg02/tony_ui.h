@@ -450,10 +450,13 @@ static void tony_show_page_raw(tony_page_t p, u8 push_hist)
     g_tavi_cursor = 12;
     g_tslide_ms = timer_get_ms();
     if (p == TONY_PAGE_GALLERY || p == TONY_PAGE_SLIDESHOW) {
+        extern void _lv_disp_refr_timer(lv_timer_t *tmr);
         lv_scr_load(g_tscr_gal);
-        /* Flush LVGL's clean black gallery screen FIRST so it clears dirty flags and
-         * NEVER paints over our JPEG photo afterwards (fixes wake-to-black & snow!). */
-        lv_refr_now(NULL);
+        /* On BG02 disp->refr_timer is NULL so lv_refr_now() is a no-op; call
+         * _lv_disp_refr_timer(NULL) directly so LVGL flushes and clears its dirty
+         * flags FIRST, and NEVER paints black over our JPEG photo afterwards! */
+        _lv_disp_refr_timer(NULL);
+        lcd_wait_busy();
         g_tmedia_need_draw = 0;
         tony_draw_current_media();
     } else if (p == TONY_PAGE_MENU) {
