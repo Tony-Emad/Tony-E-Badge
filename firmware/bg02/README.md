@@ -65,4 +65,5 @@ Available commands:
 
 - [`tony_fitpro.h`](tony_fitpro.h) — SuperBand FitPro BLE receiver (`7E400001..4`), safe flash media store (`0x1A4000..0x1DA000`), direct-to-LCD `tjpgd` JPEG 4:4:4 & MJPG AVI renderer, and `7E400005` BLE Debug Console.
 - [`tony_ui.h`](tony_ui.h) — LVGL v8 240×240 round UI: full-bleed Gallery, Radial Menu, Pull-Down Status Shade, 8 Touch Games, Slideshow, Flashlight, Ambient Light, Settings, Power menu, and `BG02 UPDATE` hook.
+- [`tony-e-badge.patch`](tony-e-badge.patch) — Clean 7-file SDK integration patch (`multi_protocol_main.c`, `ble_rcsp_adv.c`, `ble_rcsp_server.c`, `lvgl_main.c`, `lv_conf.h`, `tjpgdcnf.h`, `lock_wallpaper.h`) that wires `Tony E-Badge` into the JieLi `AC707N` SDK without bundling the proprietary SDK itself.
 - [`Dockerfile.bg02`](Dockerfile.bg02) — `linux/amd64` Ubuntu 22.04 build container (works on Linux and Apple Silicon macOS via Colima + Rosetta 2).

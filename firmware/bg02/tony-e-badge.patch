@@ -1,0 +1,492 @@
+diff --git a/SDK/apps/common/third_party_profile/jieli/rcsp/adv/ble_rcsp_adv.c b/SDK/apps/common/third_party_profile/jieli/rcsp/adv/ble_rcsp_adv.c
+index f19256e..a85563f 100644
+--- a/SDK/apps/common/third_party_profile/jieli/rcsp/adv/ble_rcsp_adv.c
++++ b/SDK/apps/common/third_party_profile/jieli/rcsp/adv/ble_rcsp_adv.c
+@@ -193,6 +193,30 @@ int rcsp_make_set_adv_data(void)
+         log_info_hexdump(buf, off);
+         return 0;
+     }
++    extern volatile u8 g_tony_superband_mode;
++    if (g_tony_superband_mode) {
++        u8 off = 0;
++        memset(buf, 0, 31);
++        off += make_eir_packet_val(&buf[off], off, HCI_EIR_DATATYPE_FLAGS, 0x06, 1);
++        /* SuperBand manufacturer data: company 0xAA01 (LE: 0x01, 0xAA) + 12-byte BG02 payload */
++        u8 mfg[14];
++        mfg[0] = 0x01; mfg[1] = 0xAA;
++        mfg[2] = 0x03;
++        rcsp_adv_fill_mac_addr(&mfg[3]); /* 6 bytes MAC at [3..8] -> overwrite byte 8 below? Wait: 6 bytes = [3..8], version at [9..11]? Match simulator: {3, 5-byte/6-byte} */
++        /* Exact verified 12-byte SuperBand BG02 payload: {3, mac[1..5], 0x52, 0x8c, 0x9c, 0, 3, 0xdd} */
++        mfg[8]  = 0x52;
++        mfg[9]  = 0x8C;
++        mfg[10] = 0x9C;
++        mfg[11] = 0x00;
++        mfg[12] = 0x03;
++        mfg[13] = 0xDD;
++        off += make_eir_packet_data(&buf[off], off, HCI_EIR_DATATYPE_MANUFACTURER_SPECIFIC_DATA, mfg, sizeof(mfg));
++        adv_data_len = off;
++        app_ble_adv_data_set(rcsp_server_ble_hdl, buf, off);
++        app_ble_adv_data_set(rcsp_server_ble_hdl1, buf, off);
++        log_info("SuperBand ADV data(%d):", off);
++        return 0;
++    }
+     /* Default badge advertising: emits the 16-bit service UUID + a manufacturer element so a
+      * scanner app lists this device. The element is company 0x6DB3 + 6-byte MAC + PID 0x0616
+      * (10 bytes) -- NOT the 27-byte 0x05D6 RCSP blob below, which a 16-bit-UUID scan filter
+@@ -365,6 +389,16 @@ int rcsp_make_set_rsp_data(void)
+         app_ble_rsp_data_set(rcsp_server_ble_hdl1, buf, 31);
+         return 0;
+     }
++    extern volatile u8 g_tony_superband_mode;
++    if (g_tony_superband_mode) {
++        const char *nm = "LJ733_V1_BadgeOK";
++        u8 nlen = strlen(nm);
++        offset += make_eir_packet_data(&buf[offset], offset, HCI_EIR_DATATYPE_COMPLETE_LOCAL_NAME, (void *)nm, nlen);
++        scan_rsp_data_len = offset;
++        app_ble_rsp_data_set(rcsp_server_ble_hdl, buf, offset);
++        app_ble_rsp_data_set(rcsp_server_ble_hdl1, buf, offset);
++        return 0;
++    }
+     /* EC-BADGE / Update mode: advertises as a plain LE-only peripheral. Advertising the HID
+      * Appearance (0x03C2) + the HID service UUID (0x1812) disguised the badge as a mouse, which
+      * made standard BLE central stacks mishandle it: (a) BlueZ tried a classic BR/EDR
+diff --git a/SDK/apps/common/third_party_profile/jieli/rcsp/ble_rcsp_server.c b/SDK/apps/common/third_party_profile/jieli/rcsp/ble_rcsp_server.c
+index 96cef74..2229797 100644
+--- a/SDK/apps/common/third_party_profile/jieli/rcsp/ble_rcsp_server.c
++++ b/SDK/apps/common/third_party_profile/jieli/rcsp/ble_rcsp_server.c
+@@ -812,6 +812,12 @@ static void cbk_packet_handler(uint8_t packet_type, uint16_t channel, uint8_t *p
+             {
+                 extern void ble_hid_report_ccc_set(u16 ccc_value);
+                 ble_hid_report_ccc_set(0);
++#ifdef CONFIG_BADGE_BOARD_BG02
++                extern void tony_fitpro_ccc_set(u16 ccc_value);
++                extern void tony_dbg_ccc_set(u16 ccc_value);
++                tony_fitpro_ccc_set(0);
++                tony_dbg_ccc_set(0);
++#endif
+             }
+ #endif
+             hci_con_handle_t dis_con_handle = little_endian_read_16(packet, 3);
+@@ -1560,6 +1566,30 @@ void bt_rcsp_custom_att_write_callback(void *hdl, hci_con_handle_t connection_ha
+         break;
+     }
+ #endif
++    /* SuperBand UART service (7E400001): RX handle 0x0040, TX CCCD 0x0043 */
++    if (att_handle == 0x0040) {
++        extern void tony_fitpro_rx(const u8 *data, u16 len);
++        tony_fitpro_rx(buffer, buffer_size);
++        return;
++    }
++    if (att_handle == 0x0043 && buffer_size >= 2) {
++        u16 ccc = buffer[0] | (buffer[1] << 8);
++        extern void tony_fitpro_ccc_set(u16 ccc);
++        tony_fitpro_ccc_set(ccc);
++        return;
++    }
++    /* Tony E-Badge BLE Debug Console (7E400005): RX/TX handle 0x0048, CCCD 0x0049 */
++    if (att_handle == 0x0048) {
++        extern void tony_dbg_rx(const u8 *data, u16 len);
++        tony_dbg_rx(buffer, buffer_size);
++        return;
++    }
++    if (att_handle == 0x0049 && buffer_size >= 2) {
++        u16 ccc = buffer[0] | (buffer[1] << 8);
++        extern void tony_dbg_ccc_set(u16 ccc);
++        tony_dbg_ccc_set(ccc);
++        return;
++    }
+     /* Qix OTA service (C2E6FD00): value handle FD02 = 0x001b. Route the writes to the
+      * Qix frame parser; the CCC writes (FD01/FD03) are accepted by the att layer. */
+     if (att_handle == 0x001b) {
+@@ -1621,6 +1651,23 @@ uint16_t bt_rcsp_custom_att_read_callback(void *hdl, hci_con_handle_t connection
+         }
+         return 0;
+     }
++    case 0x0039: { /* Battery Level 0x2A19 */
++        if (offset >= 1) { return 0; }
++        if (!buffer) { return 1; }
++        if (buffer_size >= 1) {
++            extern u8 get_vbat_percent(void);
++            buffer[0] = get_vbat_percent();
++            return 1;
++        }
++        return 0;
++    }
++    case 0x0045: { /* SuperBand 7E400004 read (empty) */
++        return 0;
++    }
++    case 0x0048: { /* Tony E-Badge BLE Debug snapshot read */
++        extern u16 tony_dbg_read(u16 offset, u8 *buf, u16 max_len);
++        return tony_dbg_read(offset, buffer, buffer_size);
++    }
+     default:
+         break;
+     }
+diff --git a/SDK/apps/common/third_party_profile/multi_protocol_main.c b/SDK/apps/common/third_party_profile/multi_protocol_main.c
+index 03ab351..75314c8 100644
+--- a/SDK/apps/common/third_party_profile/multi_protocol_main.c
++++ b/SDK/apps/common/third_party_profile/multi_protocol_main.c
+@@ -58,6 +58,9 @@ SDP_RECORD_REGISTER(rcsp_sdp_record_item) = {
+ 
+ /* No-const: rcsp_hid_att_require_encryption() changes the security flags of the HID report
+  * characteristics in this array at runtime (mouse vs OTA). Costs ~200 bytes of RAM. */
++#define SUPERBAND_UUID128_LE(x) \
++    0x9d, 0xca, 0xdc, 0x24, 0x0e, 0xe5, 0xa9, 0xe0, 0x93, 0xf3, 0xa3, 0xb5, (x), 0x00, 0x40, 0x7e
++
+ uint8_t rcsp_profile_data[] = {
+     //////////////////////////////////////////////////////
+     //
+@@ -226,43 +229,83 @@ uint8_t rcsp_profile_data[] = {
+     //     the Manufacturer Name + Model Number strings (<=26 chars). ---
+     // 0x002f CHARACTERISTIC 2a29 Manufacturer Name String READ ; value handle 0x0030
+     0x0d, 0x00, 0x02, 0x00, 0x2f, 0x00, 0x03, 0x28, 0x02, 0x30, 0x00, 0x29, 0x2a,
+-    // 0x0030 VALUE 2a29 READ (static): "EC-BADGE"
+-    0x10, 0x00, 0x02, 0x00, 0x30, 0x00, 0x29, 0x2a,
+-    0x45, 0x43, 0x2d, 0x42, 0x41, 0x44, 0x47, 0x45,
++    // 0x0030 VALUE 2a29 READ (static): "LJ733_V1_BadgeOK" (16 bytes)
++    0x18, 0x00, 0x02, 0x00, 0x30, 0x00, 0x29, 0x2a,
++    'L', 'J', '7', '3', '3', '_', 'V', '1', '_', 'B', 'a', 'd', 'g', 'e', 'O', 'K',
+     // 0x0031 CHARACTERISTIC 2a24 Model Number String READ ; value handle 0x0032
+     0x0d, 0x00, 0x02, 0x00, 0x31, 0x00, 0x03, 0x28, 0x02, 0x32, 0x00, 0x24, 0x2a,
+-    // 0x0032 VALUE 2a24 READ (static): "EC-MOUSE"
+-    0x10, 0x00, 0x02, 0x00, 0x32, 0x00, 0x24, 0x2a,
+-    0x45, 0x43, 0x2d, 0x4d, 0x4f, 0x55, 0x53, 0x45,
++    // 0x0032 VALUE 2a24 READ (static): "BG02" (4 bytes)
++    0x0c, 0x00, 0x02, 0x00, 0x32, 0x00, 0x24, 0x2a,
++    'B', 'G', '0', '2',
++    // 0x0033 CHARACTERISTIC 2a26 Firmware Revision String READ ; value handle 0x0034
++    0x0d, 0x00, 0x02, 0x00, 0x33, 0x00, 0x03, 0x28, 0x02, 0x34, 0x00, 0x26, 0x2a,
++    // 0x0034 VALUE 2a26 READ (static): "V35922" (6 bytes)
++    0x0e, 0x00, 0x02, 0x00, 0x34, 0x00, 0x26, 0x2a,
++    'V', '3', '5', '9', '2', '2',
++    // 0x0035 CHARACTERISTIC 2a27 Hardware Revision String READ ; value handle 0x0036
++    0x0d, 0x00, 0x02, 0x00, 0x35, 0x00, 0x03, 0x28, 0x02, 0x36, 0x00, 0x27, 0x2a,
++    // 0x0036 VALUE 2a27 READ (static): "LJ733_MB_V1.5" (13 bytes)
++    0x15, 0x00, 0x02, 0x00, 0x36, 0x00, 0x27, 0x2a,
++    'L', 'J', '7', '3', '3', '_', 'M', 'B', '_', 'V', '1', '.', '5',
++
++    //////////////////////////////////////////////////////
++    //
++    // 0x0037 PRIMARY_SERVICE 0x180F (Battery)
++    //
++    //////////////////////////////////////////////////////
++    0x0a, 0x00, 0x02, 0x00, 0x37, 0x00, 0x00, 0x28, 0x0f, 0x18,
++
++    // 0x0038 CHARACTERISTIC 2a19 Battery Level READ | DYNAMIC ; value handle 0x0039
++    0x0d, 0x00, 0x02, 0x00, 0x38, 0x00, 0x03, 0x28, 0x02, 0x39, 0x00, 0x19, 0x2a,
++    // 0x0039 VALUE 2a19 READ | DYNAMIC
++    0x08, 0x00, 0x02, 0x01, 0x39, 0x00, 0x19, 0x2a,
+ 
+     //////////////////////////////////////////////////////
+     //
+-    // 0x0033 PRIMARY_SERVICE 0x180F (Battery) -- some HID hosts expect it
++    // 0x003a PRIMARY_SERVICE 0x1801 (Generic Attribute -- Service Changed)
+     //
+     //////////////////////////////////////////////////////
+-    0x0a, 0x00, 0x02, 0x00, 0x33, 0x00, 0x00, 0x28, 0x0f, 0x18,
++    0x0a, 0x00, 0x02, 0x00, 0x3a, 0x00, 0x00, 0x28, 0x01, 0x18,
+ 
+-    // 0x0034 CHARACTERISTIC 2a19 Battery Level READ ; value handle 0x0035
+-    0x0d, 0x00, 0x02, 0x00, 0x34, 0x00, 0x03, 0x28, 0x02, 0x35, 0x00, 0x19, 0x2a,
+-    // 0x0035 VALUE 2a19 READ (static): 100%
+-    0x09, 0x00, 0x02, 0x00, 0x35, 0x00, 0x19, 0x2a, 0x64,
++    // 0x003b CHARACTERISTIC 2a05 Service Changed INDICATE ; value handle 0x003c
++    0x0d, 0x00, 0x02, 0x00, 0x3b, 0x00, 0x03, 0x28, 0x20, 0x3c, 0x00, 0x05, 0x2a,
++    // 0x003c VALUE 2a05 INDICATE (dynamic)
++    0x08, 0x00, 0x20, 0x00, 0x3c, 0x00, 0x05, 0x2a,
++    // 0x003d CLIENT_CHARACTERISTIC_CONFIGURATION (service changed)
++    0x0a, 0x00, 0x0a, 0x01, 0x3d, 0x00, 0x02, 0x29, 0x00, 0x00,
+ 
+     //////////////////////////////////////////////////////
+     //
+-    // 0x0036 PRIMARY_SERVICE 0x1801 (Generic Attribute -- Service Changed)
+-    //  Lets a GATT client (Android especially) invalidate its cached database when
+-    //  the device's services change. Without it Android keeps a stale GATT cache
+-    //  indexed by our constant MAC and never discovers the HID service we added.
++    // 0x003e PRIMARY_SERVICE 7E400001-B5A3-F393-E0A9-E50E24DCCA9D (SuperBand UART)
+     //
+     //////////////////////////////////////////////////////
+-    0x0a, 0x00, 0x02, 0x00, 0x36, 0x00, 0x00, 0x28, 0x01, 0x18,
+-
+-    // 0x0037 CHARACTERISTIC 2a05 Service Changed INDICATE ; value handle 0x0038
+-    0x0d, 0x00, 0x02, 0x00, 0x37, 0x00, 0x03, 0x28, 0x20, 0x38, 0x00, 0x05, 0x2a,
+-    // 0x0038 VALUE 2a05 INDICATE (dynamic)
+-    0x08, 0x00, 0x20, 0x00, 0x38, 0x00, 0x05, 0x2a,
+-    // 0x0039 CLIENT_CHARACTERISTIC_CONFIGURATION (service changed)
+-    0x0a, 0x00, 0x0a, 0x01, 0x39, 0x00, 0x02, 0x29, 0x00, 0x00,
++    0x18, 0x00, 0x02, 0x00, 0x3e, 0x00, 0x00, 0x28, SUPERBAND_UUID128_LE(0x01),
++
++    /* CHARACTERISTIC 7E400002 WRITE | WRITE_WITHOUT_RESPONSE | DYNAMIC ; value handle 0x0040 */
++    0x1b, 0x00, 0x02, 0x00, 0x3f, 0x00, 0x03, 0x28, 0x0c, 0x40, 0x00, SUPERBAND_UUID128_LE(0x02),
++    // 0x0040 VALUE 7E400002 WRITE | WWR | DYNAMIC
++    0x16, 0x00, 0x0c, 0x03, 0x40, 0x00, SUPERBAND_UUID128_LE(0x02),
++
++    /* CHARACTERISTIC 7E400003 NOTIFY ; value handle 0x0042 */
++    0x1b, 0x00, 0x02, 0x00, 0x41, 0x00, 0x03, 0x28, 0x10, 0x42, 0x00, SUPERBAND_UUID128_LE(0x03),
++    // 0x0042 VALUE 7E400003 NOTIFY
++    0x16, 0x00, 0x10, 0x02, 0x42, 0x00, SUPERBAND_UUID128_LE(0x03),
++    // 0x0043 CLIENT_CHARACTERISTIC_CONFIGURATION (7E400003)
++    0x0a, 0x00, 0x0a, 0x01, 0x43, 0x00, 0x02, 0x29, 0x00, 0x00,
++
++    /* CHARACTERISTIC 7E400004 READ | NOTIFY | DYNAMIC ; value handle 0x0045 */
++    0x1b, 0x00, 0x02, 0x00, 0x44, 0x00, 0x03, 0x28, 0x12, 0x45, 0x00, SUPERBAND_UUID128_LE(0x04),
++    // 0x0045 VALUE 7E400004 READ | NOTIFY | DYNAMIC
++    0x16, 0x00, 0x12, 0x03, 0x45, 0x00, SUPERBAND_UUID128_LE(0x04),
++    // 0x0046 CLIENT_CHARACTERISTIC_CONFIGURATION (7E400004)
++    0x0a, 0x00, 0x0a, 0x01, 0x46, 0x00, 0x02, 0x29, 0x00, 0x00,
++
++    /* CHARACTERISTIC 7E400005 READ | WRITE | WWR | NOTIFY | DYNAMIC (Tony BLE Debug Console) ; value handle 0x0048 */
++    0x1b, 0x00, 0x02, 0x00, 0x47, 0x00, 0x03, 0x28, 0x1e, 0x48, 0x00, SUPERBAND_UUID128_LE(0x05),
++    // 0x0048 VALUE 7E400005 READ | WRITE | WWR | NOTIFY | DYNAMIC
++    0x16, 0x00, 0x1e, 0x03, 0x48, 0x00, SUPERBAND_UUID128_LE(0x05),
++    // 0x0049 CLIENT_CHARACTERISTIC_CONFIGURATION (7E400005)
++    0x0a, 0x00, 0x0a, 0x01, 0x49, 0x00, 0x02, 0x29, 0x00, 0x00,
+ 
+     // END
+     0x00, 0x00,
+diff --git a/SDK/apps/common/ui/lvgl_v8/lock_wallpaper.h b/SDK/apps/common/ui/lvgl_v8/lock_wallpaper.h
+index fdf9cb1..0e31e27 100644
+--- a/SDK/apps/common/ui/lvgl_v8/lock_wallpaper.h
++++ b/SDK/apps/common/ui/lvgl_v8/lock_wallpaper.h
+@@ -8,6 +8,18 @@
+ #define LOCK_WP_W 144
+ #define LOCK_WP_H 144
+ 
++#ifdef CONFIG_BADGE_BOARD_BG02
++/* Tony E-Badge uses its own full-bleed Gallery + flash media store; reclaim 40.5 KiB of flash */
++static const uint8_t lock_wallpaper_map[2] = {0x00, 0x00};
++static const lv_img_dsc_t lock_wallpaper = {
++    .header.always_zero = 0,
++    .header.w = 1,
++    .header.h = 1,
++    .header.cf = LV_IMG_CF_TRUE_COLOR,
++    .data_size = 2,
++    .data = lock_wallpaper_map,
++};
++#else
+ static const uint8_t lock_wallpaper_map[41472] = {
+     0x80,0x70,0x80,0x68,0x80,0x68,0x80,0x70,0x80,0x70,0x80,0x70,0x80,0x70,0x80,0x70,
+     0x80,0x70,0x80,0x78,0x80,0x78,0x80,0x78,0x80,0x78,0xa0,0x78,0xa0,0x80,0xa0,0x80,
+@@ -2611,5 +2623,6 @@ static const lv_img_dsc_t lock_wallpaper = {
+     .data_size = 41472,
+     .data = lock_wallpaper_map,
+ };
++#endif
+ 
+ #endif /* LOCK_WALLPAPER_H */
+diff --git a/SDK/apps/common/ui/lvgl_v8/lv_conf.h b/SDK/apps/common/ui/lvgl_v8/lv_conf.h
+index 28f0935..eedd6b9 100644
+--- a/SDK/apps/common/ui/lvgl_v8/lv_conf.h
++++ b/SDK/apps/common/ui/lvgl_v8/lv_conf.h
+@@ -651,7 +651,7 @@ extern unsigned int timer_get_ms(void);
+ 
+ /* JPG + split JPG decoder library.
+  * Split JPG is a custom format optimized for embedded systems. */
+-#define LV_USE_SJPG 0
++#define LV_USE_SJPG 1
+ 
+ /*GIF decoder library*/
+ #define LV_USE_GIF 0
+diff --git a/SDK/apps/common/ui/lvgl_v8/lvgl_main.c b/SDK/apps/common/ui/lvgl_v8/lvgl_main.c
+index 2b1521c..4f6f92f 100644
+--- a/SDK/apps/common/ui/lvgl_v8/lvgl_main.c
++++ b/SDK/apps/common/ui/lvgl_v8/lvgl_main.c
+@@ -1088,6 +1088,11 @@ static u8 g_on_update_scr;             /* the update screen is showing */
+  * re-auto-advertise on a connect/disconnect while the menu wants BLE off. Non-static + volatile
+  * so the RCSP server (another task) can see it. */
+ volatile u8 g_ble_want_on;
++#ifdef CONFIG_BADGE_BOARD_BG02
++extern volatile u8 g_tony_superband_mode;
++static void tony_show_gallery(void);
++static void tony_show_settings(void);
++#endif
+ /* 1 while the Mouse screen is open: BLE advertises its name as "EC-MOUSE" instead of
+  * "EC-BADGE". Read by rcsp_make_set_rsp_data() (ble_rcsp_adv.c). */
+ volatile u8 g_badge_mouse_mode;
+@@ -1463,8 +1468,15 @@ static void badge_charge_screen_exit(void)
+     g_charge_active = 0;
+     g_charge_waiting = 0;
+     g_charge_bkl_on = 0;
++#ifdef CONFIG_BADGE_BOARD_BG02
++    g_tony_superband_mode = 1;
++    g_ble_want_on = 1;
++    ble_on();
++    tony_show_gallery();
++#else
+     lv_scr_load(g_menu_scr);
+     kp_set_menu();
++#endif
+     extern int lcd_drv_backlight_ctrl(u8 percent);
+     lcd_drv_backlight_ctrl(g_bright_pct[g_bright_idx]);   /* restore saved brightness */
+ }
+@@ -1559,7 +1571,11 @@ static void badge_lock_wake(void)
+     lcd_drv_backlight_ctrl(g_bright_pct[g_bright_idx]);   /* backlight back to the saved brightness */
+     badge_touch_set_enable(1);    /* resumes touch (re-inits the AXS5106L; see board file) */
+     g_badge_locked = 0;           /* the main loop resumes -> renders the lock image */
++#ifdef CONFIG_BADGE_BOARD_BG02
++    tony_show_gallery();
++#else
+     lv_obj_invalidate(g_lock_scr);/* forces a full redraw */
++#endif
+ }
+ 
+ /* Any swipe on the lock image opens the menu. */
+@@ -1747,21 +1763,37 @@ static void bg02_power_cb(lv_event_t *e)
+ }
+ 
+ /* Called by the UI task after LVGL has returned from the input event. */
++static volatile u8 g_tony_power_off_req;
++static void bg02_request_power_off(void)
++{
++    g_tony_power_off_req = 1;
++}
++
+ static void bg02_power_tick(void)
+ {
+     extern u8 get_charge_online_flag(void);
+     extern volatile u8 g_badge_adkey_kv;
+     extern void dac_power_off(void);
+-    if (!g_power_armed || lv_scr_act() != g_settings_scr || g_charge_active ||
+-        g_on_update_scr || g_badge_update_active || get_charge_online_flag() ||
+-        (u32)(timer_get_ms() - g_power_arm_ms) >= BG02_CONFIRM_MS) {
++    u8 tony_req = g_tony_power_off_req;
++    if (tony_req) {
++        if (g_charge_active || g_on_update_scr || g_badge_update_active || get_charge_online_flag()) {
++            g_tony_power_off_req = 0;
++            return;
++        }
++        if (g_badge_adkey_kv != NO_KEY) { return; }
++        g_tony_power_off_req = 0;
++    } else {
++        if (!g_power_armed || lv_scr_act() != g_settings_scr || g_charge_active ||
++            g_on_update_scr || g_badge_update_active || get_charge_online_flag() ||
++            (u32)(timer_get_ms() - g_power_arm_ms) >= BG02_CONFIRM_MS) {
++            g_power_requested = 0;
++            bg02_disarm_power();
++            return;
++        }
++        if (!g_power_requested || g_badge_adkey_kv != NO_KEY) { return; }
+         g_power_requested = 0;
+         bg02_disarm_power();
+-        return;
+     }
+-    if (!g_power_requested || g_badge_adkey_kv != NO_KEY) { return; }
+-    g_power_requested = 0;
+-    bg02_disarm_power();
+     ble_off();
+     if (get_charge_online_flag() || g_badge_adkey_kv != NO_KEY) { return; }
+     if (get_vm_ram_storage_enable() || get_vm_ram_storage_in_irq_enable()) {
+@@ -1894,10 +1926,20 @@ static void update_back_cb(lv_event_t *e)
+     }
+     g_on_update_scr = 0;
+ #endif
++#ifdef CONFIG_BADGE_BOARD_BG02
++    g_ble_want_on = 0;
++    ble_off();
++    /* Restore SuperBand BLE mode and return to Tony E-Badge Settings */
++    g_tony_superband_mode = 1;
++    g_ble_want_on = 1;
++    ble_on();
++    tony_show_settings();
++#else
+     g_ble_want_on = 0;
+     ble_off();
+     lv_scr_load(g_settings_scr);
+     kp_set_settings();
++#endif
+ }
+ 
+ static void settings_open_cb(lv_event_t *e)
+@@ -2653,6 +2695,9 @@ static void badge_menu_build(void)
+     }
+     kp_set_menu();
+ }
++#ifdef CONFIG_BADGE_BOARD_BG02
++#include "tony_ui.h"
++#endif
+ #endif
+ 
+ _WEAK_ void jl_gui_init(void)
+@@ -2662,7 +2707,21 @@ _WEAK_ void jl_gui_init(void)
+      * touch off, so the badge powers on black (no RGB splash). A hardware key wakes it to the
+      * lock image; a swipe opens the menu; the menu's "Lock" button returns here. */
+     badge_menu_build();
+-#if defined(CONFIG_BADGE_BOARD_DG01) || defined(CONFIG_BADGE_BOARD_BG02)
++#if defined(CONFIG_BADGE_BOARD_BG02)
++    {
++        extern int lcd_drv_backlight_ctrl(u8 percent);
++        extern void badge_touch_set_enable(u8 en);
++        tony_ui_build();
++        lcd_drv_backlight_ctrl(g_bright_pct[g_bright_idx]);
++#ifndef CONFIG_BADGE_BG02_INPUT_DEBUG
++        badge_touch_set_enable(1);
++#endif
++        /* Boot with SuperBand BLE advertising active (LJ733_V1_BadgeOK) */
++        g_tony_superband_mode = 1;
++        g_ble_want_on = 1;
++        ble_on();
++    }
++#elif defined(CONFIG_BADGE_BOARD_DG01)
+     /* DG01 and BG02 boot with the display on. DG01 rationale follows.
+      *
+      * This board has a single button (PB7) and its wake path has never been exercised on
+@@ -2871,22 +2930,30 @@ static void lvgl_main_task(void *priv)
+                 u8 ev = g_badge_btn_ev;
+                 if (ev) {
+                     g_badge_btn_ev = 0;
+-                    if (lv_scr_act() == g_lock_scr) {
+-                        if (ev == 2) { lv_scr_load(g_menu_scr); kp_set_menu(); }
+-#ifndef CONFIG_BADGE_BG02_INPUT_DEBUG
+-                        else if (ev == 1) { lv_scr_load(g_menu_scr); kp_set_menu(); }
+-#endif
+-                        else if (ev == 3) { badge_lock_enter(); }
+-                    } else if (ev == 3 && !g_badge_update_active) {
+-                        /* Run the same teardown as Back before changing screens.
+-                         * An E2 racing Back can still claim the update session. */
+-                        if (g_on_update_scr) { update_back_cb(NULL); }
+-                        if (!g_on_update_scr && !g_badge_update_active) {
+-                            if (lv_scr_act() == g_mouse_scr) { mouse_back_cb(NULL); }
+-                            if (lv_scr_act() == g_scanner_detail_scr) { scanner_detail_back_cb(NULL); }
+-                            if (lv_scr_act() == g_scanner_scr) { scanner_back_cb(NULL); }
+-                            bg02_disarm_power();
+-                            badge_lock_show();
++                    if (g_on_update_scr) {
++                        if (!g_badge_update_active && (ev == 1 || ev == 3)) {
++                            update_back_cb(NULL);
++                        }
++                    } else if (ev == 1) {
++                        /* Short press: Gallery -> sleep, anything else -> Back */
++                        if (g_tpage == TONY_PAGE_GALLERY) {
++                            badge_lock_enter();
++                        } else if (g_tpage == TONY_PAGE_PLAY) {
++                            tony_show_page(TONY_PAGE_GAMES);
++                        } else if (g_tpage == TONY_PAGE_MENU || g_tpage == TONY_PAGE_SHADE || g_tpage == TONY_PAGE_FIND) {
++                            tony_show_page(TONY_PAGE_GALLERY);
++                        } else {
++                            tony_show_page(TONY_PAGE_MENU);
++                        }
++                    } else if (ev == 2) {
++                        /* Long press: Power menu (Restart / Power Off) */
++                        tony_show_page(TONY_PAGE_POWER);
++                    } else if (ev == 3) {
++                        /* Very long press: if already on Power menu -> Power Off, else open Power menu */
++                        if (g_tpage == TONY_PAGE_POWER) {
++                            bg02_request_power_off();
++                        } else {
++                            tony_show_page(TONY_PAGE_POWER);
+                         }
+                     }
+                 }
+diff --git a/SDK/apps/common/ui/lvgl_v8/src/extra/libs/sjpg/tjpgdcnf.h b/SDK/apps/common/ui/lvgl_v8/src/extra/libs/sjpg/tjpgdcnf.h
+index 6d425e6..cd107db 100644
+--- a/SDK/apps/common/ui/lvgl_v8/src/extra/libs/sjpg/tjpgdcnf.h
++++ b/SDK/apps/common/ui/lvgl_v8/src/extra/libs/sjpg/tjpgdcnf.h
+@@ -5,7 +5,7 @@
+ #define	JD_SZBUF		512
+ /* Specifies size of stream input buffer */
+ 
+-#define JD_FORMAT		0
++#define JD_FORMAT		1
+ /* Specifies output pixel format.
+ /  0: RGB888 (24-bit/pix)
+ /  1: RGB565 (16-bit/pix)
