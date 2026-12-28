@@ -12,11 +12,14 @@ Custom firmware, BLE protocol core, and standalone simulator for the **BG02** (`
   - **Video / GIF push** (240×240 MJPG AVI) with automatic chunk-retry recovery
   - **Clock sync**, **Find equipment**, active dial info & storage telemetry
 - **Tony E-Badge UI (240×240 Round Display)**
-  - Gallery viewer (swipe left/right through uploaded photos and videos)
-  - Radial menu: **Gallery · Slideshow · Flashlight · Light · Delete · Settings · Update · Power off**
-  - Physical button controls & CST816D capacitive touch support
-- **Wireless BLE OTA Updates**
+  - Clean full-bleed photo & video gallery (no text over photos; swipe left/right to browse, tap for menu)
+  - **Pull-Down Status Shade** (swipe down from top for clock, battery %, BLE status, free space & quick Update/Settings)
+  - Frosted-glass Radial Menu: **Games · Slideshow · Flashlight · Light · Delete · Settings · Update · Power**
+  - **8 Built-in Touch Games:** Balloon Pop, Tower Stack, Flappy Dot, Catch Stars, Color Ring, Brick Breaker, Whack-a-Mole, Space Dodge
+  - Real Power button hold behavior (short press sleep/wake, hold for Restart / Power Off menu)
+- **Wireless BLE OTA & BLE Debug Console**
   - Preserves the `AE00/AE01/AE02` RCSP OTA interface and 120 KiB loader staging window so new versions of **Tony E-Badge** can be flashed over Bluetooth.
+  - Built-in **BLE Debug Console** (`7E400005`) + Mac/Linux/Windows CLI [`tools/tony_ble_debug.py`](tools/tony_ble_debug.py) for live logs, battery/heap telemetry, and remote `ota`/`reboot`/`stat` commands.
 
 ---
 
@@ -37,18 +40,18 @@ Custom firmware, BLE protocol core, and standalone simulator for the **BG02** (`
 
 ## Repository Layout
 
-- `firmware/` — Custom `Tony E-Badge` firmware source, FitPro receiver core, and build/packaging scripts
-- `simulator/` — Standalone browser/Android BLE peripheral simulator for testing SuperBand compatibility without touching badge hardware
-- `docs/` — [BLE & FitPro Protocol](docs/PROTOCOL.md), hardware notes, and build/flashing guides
+- `firmware/bg02/` — **Downloadable BLE OTA firmware** ([`tony-e-badge-bg02-v1.ufw`](firmware/bg02/tony-e-badge-bg02-v1.ufw)), custom C source (`tony_fitpro.h`, `tony_ui.h`), `Dockerfile.bg02`, and [flashing guide](firmware/bg02/README.md)
+- `firmware/fitpro/` — Portable C/WASM FitPro receiver core
+- `tools/` — Wireless BLE Debug Console ([`tony_ble_debug.py`](tools/tony_ble_debug.py))
+- `simulator/` — Standalone browser/Android simulator ([`Tony-E-Badge.html`](simulator/Tony-E-Badge.html)) for testing the UI, 8 games, Pull-Down Shade, and SuperBand protocol without hardware
+- `docs/` — [BLE & FitPro Protocol](docs/PROTOCOL.md)
 - `.github/ISSUE_TEMPLATE/` — Templates for asking questions, reporting bugs, or sharing hardware compatibility results
 
 ---
 
-## Building on macOS (Apple Silicon) or Linux
+## Download, Flash & Debug
 
-The JieLi `pi32v2` compiler and post-build tools run on `Linux x86-64`. On Apple Silicon Macs, builds run inside a `linux/amd64` Docker container (via Colima + Rosetta 2) with zero Windows VM required.
-
-Detailed build and BLE OTA flashing instructions will be updated here once the first verified `Tony E-Badge` `.ufw` build is finalized.
+See [`firmware/bg02/README.md`](firmware/bg02/README.md) for the prebuilt `tony-e-badge-bg02-v1.ufw` checksum, BLE OTA flashing steps, wireless BLE debugging (`tools/tony_ble_debug.py`), and Docker build setup on macOS (Apple Silicon) or Linux.
 
 ---
 
