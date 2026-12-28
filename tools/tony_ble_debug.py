@@ -15,7 +15,7 @@ import sys
 from bleak import BleakClient, BleakScanner
 
 DBG_CHAR_UUID = "7e400005-b5a3-f393-e0a9-e50e24dcca9d"
-TARGET_NAMES  = ("LJ733_V1_BadgeOK", "EC-BADGE", "Tony E-Badge")
+TARGET_NAMES  = ("LJ733_V1_BadgeOK", "BG02", "EC-BADGE", "Tony E-Badge")
 
 
 async def find_badge(addr_hint: str | None, timeout: float = 8.0):

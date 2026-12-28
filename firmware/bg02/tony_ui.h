@@ -7,6 +7,7 @@
 #define TONY_UI_H
 
 #include "tony_fitpro.h"
+#include "tony_wallpapers.h"
 
 extern void cpu_reset(void);
 extern u8   get_vbat_percent(void);
@@ -456,10 +457,11 @@ static void tony_open_update(lv_event_t *e)
 static void tony_gal_gesture_cb(lv_event_t *e)
 {
     lv_dir_t d = lv_indev_get_gesture_dir(lv_indev_get_act());
+    u8 total = (u8)(TONY_BUILTIN_WP_COUNT + g_tony_dir.count);
     if (d == LV_DIR_BOTTOM) { tony_show_page(TONY_PAGE_SHADE); return; }
-    if ((d == LV_DIR_LEFT || d == LV_DIR_RIGHT) && g_tony_dir.count > 1) {
-        if (d == LV_DIR_LEFT) { g_tgallery_idx = (u8)((g_tgallery_idx + 1) % g_tony_dir.count); }
-        else { g_tgallery_idx = (u8)((g_tgallery_idx + g_tony_dir.count - 1) % g_tony_dir.count); }
+    if ((d == LV_DIR_LEFT || d == LV_DIR_RIGHT) && total > 1) {
+        if (d == LV_DIR_LEFT) { g_tgallery_idx = (u8)((g_tgallery_idx + 1) % total); }
+        else { g_tgallery_idx = (u8)((g_tgallery_idx + total - 1) % total); }
         g_tmedia_need_draw = 1;
         g_tavi_cursor = 12;
         return;
@@ -467,7 +469,23 @@ static void tony_gal_gesture_cb(lv_event_t *e)
     (void)e;
 }
 static void tony_gal_tap_cb(lv_event_t *e) { (void)e; tony_show_page(TONY_PAGE_MENU); }
-static void tony_shade_cb(lv_event_t *e) { (void)e; tony_show_page(TONY_PAGE_GALLERY); }
+static void tony_shade_cb(lv_event_t *e)
+{
+    if (e && lv_event_get_code(e) == LV_EVENT_GESTURE) {
+        lv_dir_t d = lv_indev_get_gesture_dir(lv_indev_get_act());
+        if (d != LV_DIR_TOP && d != LV_DIR_RIGHT) { return; }
+    }
+    tony_show_page(TONY_PAGE_GALLERY);
+}
+static void tony_back_gesture_cb(lv_event_t *e)
+{
+    (void)e;
+    lv_dir_t d = lv_indev_get_gesture_dir(lv_indev_get_act());
+    if (d != LV_DIR_RIGHT) { return; }
+    if (g_tpage == TONY_PAGE_PLAY) { tony_show_page(TONY_PAGE_GAMES); }
+    else if (g_tpage == TONY_PAGE_MENU || g_tpage == TONY_PAGE_SHADE || g_tpage == TONY_PAGE_FIND) { tony_show_page(TONY_PAGE_GALLERY); }
+    else { tony_show_page(TONY_PAGE_MENU); }
+}
 static void tony_menu_btn_cb(lv_event_t *e)
 {
     int idx = (int)(size_t)lv_event_get_user_data(e);
@@ -501,9 +519,11 @@ static void tony_game_more_cb(lv_event_t *e) { (void)e; g_tgames_page ^= 1; tony
 static void tony_del_ok_cb(lv_event_t *e)
 {
     (void)e;
-    if (g_tony_dir.count) {
-        tony_media_delete(g_tgallery_idx % g_tony_dir.count);
-        if (g_tgallery_idx >= g_tony_dir.count && g_tony_dir.count) { g_tgallery_idx = 0; }
+    if (g_tony_dir.count && g_tgallery_idx >= TONY_BUILTIN_WP_COUNT) {
+        u32 up_idx = (u32)(g_tgallery_idx - TONY_BUILTIN_WP_COUNT);
+        if (up_idx < g_tony_dir.count) { tony_media_delete(up_idx); }
+        u8 total = (u8)(TONY_BUILTIN_WP_COUNT + g_tony_dir.count);
+        if (g_tgallery_idx >= total) { g_tgallery_idx = 0; }
     }
     tony_show_page(TONY_PAGE_GALLERY);
 }
@@ -563,7 +583,7 @@ static void tony_ui_timer_cb(lv_timer_t *t)
     /* Handle completed SuperBand photo/video upload */
     if (g_tony_media_dirty) {
         g_tony_media_dirty = 0;
-        if (g_tony_dir.count) { g_tgallery_idx = (u8)(g_tony_dir.count - 1); }
+        if (g_tony_dir.count) { g_tgallery_idx = (u8)(TONY_BUILTIN_WP_COUNT + g_tony_dir.count - 1); }
         tony_show_page(TONY_PAGE_GALLERY);
     }
 
@@ -583,20 +603,32 @@ static void tony_ui_timer_cb(lv_timer_t *t)
     }
 
     if (g_tpage == TONY_PAGE_SHADE) {
-        tony_refresh_shade();
+        static u32 s_shade_ms = 0;
+        u32 now = timer_get_ms();
+        if (now - s_shade_ms >= 1000UL) {
+            s_shade_ms = now;
+            tony_refresh_shade();
+        }
         return;
     }
 
     if (g_tpage == TONY_PAGE_GALLERY || g_tpage == TONY_PAGE_SLIDESHOW) {
-        if (g_tpage == TONY_PAGE_SLIDESHOW && g_tony_dir.count > 1 &&
+        u8 total = (u8)(TONY_BUILTIN_WP_COUNT + g_tony_dir.count);
+        if (g_tpage == TONY_PAGE_SLIDESHOW && total > 1 &&
             timer_get_ms() - g_tslide_ms >= 3000UL) {
             g_tslide_ms = timer_get_ms();
-            g_tgallery_idx = (u8)((g_tgallery_idx + 1) % g_tony_dir.count);
+            g_tgallery_idx = (u8)((g_tgallery_idx + 1) % total);
             g_tmedia_need_draw = 1;
             g_tavi_cursor = 12;
         }
-        if (g_tony_dir.count > 0) {
-            const tony_media_item_t *it = &g_tony_dir.items[g_tgallery_idx % g_tony_dir.count];
+        u8 idx = (u8)(g_tgallery_idx % total);
+        if (idx < TONY_BUILTIN_WP_COUNT) {
+            if (g_tmedia_need_draw) {
+                g_tmedia_need_draw = 0;
+                tony_draw_mem_jpeg(g_tony_wp_data[idx], g_tony_wp_len[idx]);
+            }
+        } else {
+            const tony_media_item_t *it = &g_tony_dir.items[idx - TONY_BUILTIN_WP_COUNT];
             if (it->kind == 2 && g_tmedia_need_draw) {
                 g_tmedia_need_draw = 0;
                 tony_draw_flash_jpeg(it->off, it->len);
@@ -617,6 +649,9 @@ static lv_obj_t *tony_mk_pill(lv_obj_t *parent, int y, int w, int h, u32 bg, con
     lv_obj_align(b, LV_ALIGN_TOP_MID, 0, y);
     lv_obj_set_style_bg_color(b, lv_color_hex(bg), 0);
     lv_obj_set_style_radius(b, h / 2, 0);
+    lv_obj_set_style_shadow_width(b, 0, 0);
+    lv_obj_set_style_outline_width(b, 0, 0);
+    lv_obj_add_flag(b, LV_OBJ_FLAG_GESTURE_BUBBLE);
     if (cb) { lv_obj_add_event_cb(b, cb, LV_EVENT_SHORT_CLICKED, ud); }
     lv_obj_t *l = lv_label_create(b);
     lv_label_set_text(l, txt);
@@ -631,9 +666,7 @@ static void tony_ui_build(void)
     /* 1. Gallery / Home screen (clean full-bleed, swipe L/R, swipe down = Shade, tap = Menu) */
     g_tscr_gal = lv_obj_create(NULL);
     lv_obj_clear_flag(g_tscr_gal, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_set_style_bg_color(g_tscr_gal, lv_color_hex(0x0D1B3E), 0);
-    lv_obj_set_style_bg_grad_color(g_tscr_gal, lv_color_hex(0x1E1238), 0);
-    lv_obj_set_style_bg_grad_dir(g_tscr_gal, LV_GRAD_DIR_VER, 0);
+    lv_obj_set_style_bg_color(g_tscr_gal, lv_color_black(), 0);
     lv_obj_add_event_cb(g_tscr_gal, tony_gal_gesture_cb, LV_EVENT_GESTURE, NULL);
     lv_obj_add_event_cb(g_tscr_gal, tony_gal_tap_cb, LV_EVENT_SHORT_CLICKED, NULL);
     g_tlbl_gal_rx = lv_label_create(g_tscr_gal);
@@ -645,17 +678,20 @@ static void tony_ui_build(void)
     lv_obj_align(g_tlbl_gal_rx, LV_ALIGN_BOTTOM_MID, 0, -24);
     lv_obj_add_flag(g_tlbl_gal_rx, LV_OBJ_FLAG_HIDDEN);
 
-    /* 2. Radial Menu screen (8 circular icons around Tony E-Badge center) */
+    /* 2. Radial Menu screen (8 circular icons around Tony E-Badge center, swipe right = Back) */
     g_tscr_menu = lv_obj_create(NULL);
     lv_obj_clear_flag(g_tscr_menu, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_style_bg_color(g_tscr_menu, lv_color_hex(0x0A1024), 0);
+    lv_obj_add_event_cb(g_tscr_menu, tony_back_gesture_cb, LV_EVENT_GESTURE, NULL);
     lv_obj_t *ctr = lv_btn_create(g_tscr_menu);
     lv_obj_set_size(ctr, 84, 84);
     lv_obj_center(ctr);
     lv_obj_set_style_radius(ctr, LV_RADIUS_CIRCLE, 0);
     lv_obj_set_style_bg_color(ctr, lv_color_hex(0x16213E), 0);
+    lv_obj_set_style_shadow_width(ctr, 0, 0);
     lv_obj_set_style_border_width(ctr, 1, 0);
     lv_obj_set_style_border_color(ctr, lv_color_hex(0x38BDF8), 0);
+    lv_obj_add_flag(ctr, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_add_event_cb(ctr, tony_menu_btn_cb, LV_EVENT_SHORT_CLICKED, (void *)99);
     g_tlbl_menu_clk = lv_label_create(ctr);
     lv_obj_set_style_text_align(g_tlbl_menu_clk, LV_TEXT_ALIGN_CENTER, 0);
@@ -675,6 +711,8 @@ static void tony_ui_build(void)
         lv_obj_align(b, LV_ALIGN_CENTER, rx[i], ry[i]);
         lv_obj_set_style_radius(b, LV_RADIUS_CIRCLE, 0);
         lv_obj_set_style_bg_color(b, lv_color_hex(rcol[i]), 0);
+        lv_obj_set_style_shadow_width(b, 0, 0);
+        lv_obj_add_flag(b, LV_OBJ_FLAG_GESTURE_BUBBLE);
         lv_obj_add_event_cb(b, tony_menu_btn_cb, LV_EVENT_SHORT_CLICKED, (void *)(size_t)i);
         lv_obj_t *l = lv_label_create(b);
         lv_label_set_text(l, rsym[i]);
@@ -797,7 +835,19 @@ static void tony_ui_build(void)
     lv_label_set_text(fl, "Find equipment\n\nTony E-Badge\nBG02");
     lv_obj_center(fl);
 
-    lv_timer_create(tony_ui_timer_cb, 45, NULL);
+    lv_obj_add_event_cb(g_tscr_games, tony_back_gesture_cb, LV_EVENT_GESTURE, NULL);
+    lv_obj_add_event_cb(g_tscr_play,  tony_back_gesture_cb, LV_EVENT_GESTURE, NULL);
+    lv_obj_add_event_cb(g_tscr_light, tony_back_gesture_cb, LV_EVENT_GESTURE, NULL);
+    lv_obj_add_event_cb(g_tscr_del,   tony_back_gesture_cb, LV_EVENT_GESTURE, NULL);
+    lv_obj_add_event_cb(g_tscr_set,   tony_back_gesture_cb, LV_EVENT_GESTURE, NULL);
+    lv_obj_add_event_cb(g_tscr_pwr,   tony_back_gesture_cb, LV_EVENT_GESTURE, NULL);
+    lv_obj_add_event_cb(g_tscr_find,  tony_back_gesture_cb, LV_EVENT_GESTURE, NULL);
+    for (int i = 0; i < 4; i++) {
+        lv_obj_set_style_shadow_width(g_tbtn_games[i], 0, 0);
+        lv_obj_add_flag(g_tbtn_games[i], LV_OBJ_FLAG_GESTURE_BUBBLE);
+    }
+
+    lv_timer_create(tony_ui_timer_cb, 33, NULL);
     tony_show_page(TONY_PAGE_GALLERY);
 }
 

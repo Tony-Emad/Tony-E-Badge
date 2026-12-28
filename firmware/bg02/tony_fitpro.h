@@ -425,6 +425,7 @@ void tony_fitpro_rx(const u8 *data, u16 len)
 
 /* --- Direct-to-LCD JPEG / MJPG AVI Renderer (TJpgDec, ~3.5 KiB RAM) ------ */
 typedef struct {
+    const u8 *mem_ptr;
     u32 flash_addr;
     u32 len;
     u32 pos;
@@ -436,7 +437,10 @@ static size_t tony_jpg_in(JDEC *jd, uint8_t *buf, size_t nbyte)
     if (s->pos >= s->len) { return 0; }
     u32 rem = s->len - s->pos;
     if (nbyte > rem) { nbyte = rem; }
-    if (buf) { tzflash_read(buf, (u32)nbyte, s->flash_addr + s->pos); }
+    if (buf) {
+        if (s->mem_ptr) { memcpy(buf, s->mem_ptr + s->pos, nbyte); }
+        else { tzflash_read(buf, (u32)nbyte, s->flash_addr + s->pos); }
+    }
     s->pos += (u32)nbyte;
     return nbyte;
 }
@@ -452,12 +456,12 @@ static int tony_jpg_out(JDEC *jd, void *bitmap, JRECT *rect)
     return 1;
 }
 
-static int tony_draw_flash_jpeg(u32 flash_addr, u32 len)
+static int tony_draw_jpeg_common(const u8 *mem_ptr, u32 flash_addr, u32 len)
 {
     void *pool = lv_mem_alloc(3200);
     if (!pool) { return -1; }
     JDEC jd;
-    tony_jpg_src_t src = { .flash_addr = flash_addr, .len = len, .pos = 0 };
+    tony_jpg_src_t src = { .mem_ptr = mem_ptr, .flash_addr = flash_addr, .len = len, .pos = 0 };
     JRESULT r = jd_prepare(&jd, tony_jpg_in, pool, 3200, &src);
     if (r == JDR_OK) {
         wdt_clear();
@@ -465,6 +469,16 @@ static int tony_draw_flash_jpeg(u32 flash_addr, u32 len)
     }
     lv_mem_free(pool);
     return (r == JDR_OK) ? 0 : -1;
+}
+
+static int tony_draw_flash_jpeg(u32 flash_addr, u32 len)
+{
+    return tony_draw_jpeg_common(NULL, flash_addr, len);
+}
+
+static int tony_draw_mem_jpeg(const u8 *data, u32 len)
+{
+    return tony_draw_jpeg_common(data, 0, len);
 }
 
 /* Find next '00dc'/'00db' JPEG frame inside an AVI stored in flash */

@@ -288,7 +288,7 @@ index 28f0935..eedd6b9 100644
  /*GIF decoder library*/
  #define LV_USE_GIF 0
 diff --git a/SDK/apps/common/ui/lvgl_v8/lvgl_main.c b/SDK/apps/common/ui/lvgl_v8/lvgl_main.c
-index 2b1521c..4f6f92f 100644
+index 2b1521c..aed77bd 100644
 --- a/SDK/apps/common/ui/lvgl_v8/lvgl_main.c
 +++ b/SDK/apps/common/ui/lvgl_v8/lvgl_main.c
 @@ -1088,6 +1088,11 @@ static u8 g_on_update_scr;             /* the update screen is showing */
@@ -430,7 +430,7 @@ index 2b1521c..4f6f92f 100644
      /* DG01 and BG02 boot with the display on. DG01 rationale follows.
       *
       * This board has a single button (PB7) and its wake path has never been exercised on
-@@ -2871,22 +2930,30 @@ static void lvgl_main_task(void *priv)
+@@ -2871,22 +2930,22 @@ static void lvgl_main_task(void *priv)
                  u8 ev = g_badge_btn_ev;
                  if (ev) {
                      g_badge_btn_ev = 0;
@@ -451,25 +451,17 @@ index 2b1521c..4f6f92f 100644
 -                            bg02_disarm_power();
 -                            badge_lock_show();
 +                    if (g_on_update_scr) {
-+                        if (!g_badge_update_active && (ev == 1 || ev == 3)) {
++                        if (!g_badge_update_active && (ev == 1 || ev == 2 || ev == 3)) {
 +                            update_back_cb(NULL);
 +                        }
 +                    } else if (ev == 1) {
-+                        /* Short press: Gallery -> sleep, anything else -> Back */
-+                        if (g_tpage == TONY_PAGE_GALLERY) {
-+                            badge_lock_enter();
-+                        } else if (g_tpage == TONY_PAGE_PLAY) {
-+                            tony_show_page(TONY_PAGE_GAMES);
-+                        } else if (g_tpage == TONY_PAGE_MENU || g_tpage == TONY_PAGE_SHADE || g_tpage == TONY_PAGE_FIND) {
-+                            tony_show_page(TONY_PAGE_GALLERY);
-+                        } else {
-+                            tony_show_page(TONY_PAGE_MENU);
-+                        }
++                        /* Power button short press: Lock / Sleep screen from anywhere */
++                        badge_lock_enter();
 +                    } else if (ev == 2) {
-+                        /* Long press: Power menu (Restart / Power Off) */
-+                        tony_show_page(TONY_PAGE_POWER);
++                        /* Second physical button: Home (Gallery) from anywhere */
++                        tony_show_page(TONY_PAGE_GALLERY);
 +                    } else if (ev == 3) {
-+                        /* Very long press: if already on Power menu -> Power Off, else open Power menu */
++                        /* Power button long press (~1.2s): Power menu (Restart / Power Off) */
 +                        if (g_tpage == TONY_PAGE_POWER) {
 +                            bg02_request_power_off();
 +                        } else {
@@ -477,6 +469,19 @@ index 2b1521c..4f6f92f 100644
                          }
                      }
                  }
+diff --git a/SDK/apps/common/ui/lvgl_v8/porting/lv_port_indev.c b/SDK/apps/common/ui/lvgl_v8/porting/lv_port_indev.c
+index 8d925de..7705cf4 100644
+--- a/SDK/apps/common/ui/lvgl_v8/porting/lv_port_indev.c
++++ b/SDK/apps/common/ui/lvgl_v8/porting/lv_port_indev.c
+@@ -505,7 +505,7 @@ volatile u8 g_badge_adkey_kv = NO_KEY;
+ /* One-button press tiers. Kept in sync with the same two constants in lvgl_main.c, which
+  * owns the third tier: < LONG = next, LONG..LOCK = select, >= LOCK = lock (main loop). */
+ #define BADGE_BTN_LONG_MS 600
+-#define BADGE_BTN_LOCK_MS 2000
++#define BADGE_BTN_LOCK_MS 1200
+ /* Last classified press: 1 = short, 2 = long, 3 = very long. Set by keypad_read on release,
+  * cleared by the main loop once it has acted. */
+ volatile u8 g_badge_btn_ev = 0;
 diff --git a/SDK/apps/common/ui/lvgl_v8/src/extra/libs/sjpg/tjpgdcnf.h b/SDK/apps/common/ui/lvgl_v8/src/extra/libs/sjpg/tjpgdcnf.h
 index 6d425e6..cd107db 100644
 --- a/SDK/apps/common/ui/lvgl_v8/src/extra/libs/sjpg/tjpgdcnf.h
