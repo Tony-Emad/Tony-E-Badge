@@ -1,6 +1,6 @@
 const $=id=>document.getElementById(id), face=$('display'), ctx=face.getContext('2d');
 const gallery=[], cap=204800, lamps=['#ffffff','#ff5e7e','#38bdf8','#4ade80','#facc15','#a855f7'];
-let rx, profile, current=0, page='view', bright=1, lampIdx=0, busy=false, startX=0, timer, lastTouch=Date.now(), syncedClock='', poweredOff=false, bootTimer=null;
+let rx, profile, current=0, page='view', bright=1, lampIdx=0, busy=false, startX=0, startY=0, timer, lastTouch=Date.now(), syncedClock='', poweredOff=false, bootTimer=null;
 const names=['Games','Slideshow','Flashlight','Light','Delete','Settings','Update','Power off'];
 const colors=['#ec4899','#fa9448','#16b6bc','#e9ad35','#ef5664','#7365ed','#38ae82','#64748b'];
 const paths=[
@@ -320,7 +320,24 @@ function render(){
  }else if(page==='view'||page==='Slideshow'){
   let item=gallery[current];
   ctx.drawImage(item.frames[Math.floor(Date.now()/125)%item.frames.length],0,0,240,240);
-  hint=page==='view'?'Swipe left/right to browse gallery, or tap for menu':'Slideshow • tap to stop'
+  hint=page==='view'?'Swipe down for status shade • swipe L/R for gallery • tap for menu':'Slideshow • tap to stop'
+ }else if(page==='shade'){
+  drawBackdrop();
+  ctx.fillStyle='rgba(255,255,255,0.28)';ctx.beginPath();ctx.roundRect(102,14,36,4,2);ctx.fill();
+  const clk=syncedClock||new Date().toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit',hour12:true});
+  label(clk,52,24,'#ffffff');
+  const chg=$('charge').checked;
+  const batTxt=chg?'⚡ 100% Charging':'🔋 96%';
+  const bleTxt=$('bleState')&&$('bleState').textContent!=='Off'?$('bleState').textContent:'SuperBand Ready';
+  ctx.fillStyle='rgba(15,23,42,0.72)';ctx.strokeStyle='rgba(255,255,255,0.14)';ctx.lineWidth=1;
+  ctx.beginPath();ctx.roundRect(26,66,188,68,14);ctx.fill();ctx.stroke();
+  label(batTxt+'  ·  '+Math.floor(free()/1024)+' KiB free',90,12,'#7dd3fc');
+  label('BLE: '+bleTxt,110,12,'#e2e8f0');
+  label('Media: '+gallery.length+' item'+(gallery.length===1?'':'s')+'  ·  BG02',126,11,'#94a3b8');
+  pill(38,146,78,30,'#7365ed','Settings','#fff',12);
+  pill(124,146,78,30,'#38ae82','Update','#fff',12);
+  pill(76,186,88,26,'rgba(30,41,59,0.88)','▲ Close','#e2e8f0',12);
+  hint='Status shade • swipe up or tap Close to return'
  }else if(page==='menu'){
   drawBackdrop();
   ctx.save();
@@ -373,7 +390,7 @@ function refresh(){
 function free(){return cap-gallery.reduce((n,x)=>n+x.bytes,0)}
 function add(frames,bytes,name){let a=document.createElement('canvas');a.width=a.height=64;a.getContext('2d').drawImage(frames[0],0,0,64,64);gallery.push({name,bytes,frames,thumb:a.toDataURL()})}
 face.onpointerdown=e=>{
- startX=e.clientX;face.setPointerCapture(e.pointerId);
+ startX=e.clientX;startY=e.clientY;face.setPointerCapture(e.pointerId);
  if(page.startsWith('g_')){
   const r=face.getBoundingClientRect(),x=240*(e.clientX-r.left)/r.width-120,y=240*(e.clientY-r.top)/r.height-120;
   tapGame(x,y);
@@ -390,7 +407,15 @@ face.onpointerup=e=>{
  if(page.startsWith('g_')||page==='boot')return;
  if(poweredOff)return;
  const r=face.getBoundingClientRect(),x=240*(e.clientX-r.left)/r.width-120,y=240*(e.clientY-r.top)/r.height-120;
- if(page==='view'&&Math.abs(e.clientX-startX)>28)return step(e.clientX<startX?1:-1);
+ const dx=e.clientX-startX,dy=e.clientY-startY;
+ if(page==='view'&&dy>28&&Math.abs(dy)>Math.abs(dx))return show('shade');
+ if(page==='view'&&Math.abs(dx)>28)return step(dx<0?1:-1);
+ if(page==='shade'){
+  if(dy<-24)return show('view');
+  const py=y+120,px=x+120;
+  if(py>=144&&py<=178){if(px<120)return show('Settings');return show('Update')}
+  return show('view');
+ }
  if(page==='off'||page==='Slideshow')return show('view');
  if(page==='menu')return show(Math.hypot(x,y)<49?'view':names[(Math.round(Math.atan2(x,-y)*4/Math.PI)+8)%8]);
  if(page==='Games'){
