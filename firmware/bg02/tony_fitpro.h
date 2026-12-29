@@ -698,7 +698,7 @@ static int tony_draw_jpeg_common(const u8 *mem_ptr, u32 flash_addr, u32 len, u8 
 
 static int tony_draw_flash_jpeg(u32 flash_addr, u32 len)
 {
-    return tony_draw_jpeg_common(NULL, flash_addr, len, 0);
+    return tony_draw_jpeg_common(NULL, flash_addr, len, 1);
 }
 
 static int tony_draw_flash_avi_frame(u32 flash_addr, u32 len)
@@ -708,7 +708,7 @@ static int tony_draw_flash_avi_frame(u32 flash_addr, u32 len)
 
 static int tony_draw_mem_jpeg(const u8 *data, u32 len)
 {
-    return tony_draw_jpeg_common(data, 0, len, 0);
+    return tony_draw_jpeg_common(data, 0, len, 1);
 }
 
 /* Find next '00dc'/'00db' JPEG frame inside an AVI stored in flash */
