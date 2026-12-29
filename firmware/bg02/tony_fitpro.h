@@ -538,7 +538,8 @@ typedef struct {
     u32 flash_addr;
     u32 len;
     u32 pos;
-    u16 *strip;      /* 240x16 full-width strip buffer (7680 B temp) for 15 fast DMA bursts */
+    u16 *strip;      /* Active 240x16 strip buffer (7680 B) for fast DMA bursts */
+    u16 *strip_alt;  /* Ping-pong alternate 240x16 strip for CPU/SPI DMA overlap */
     int  strip_y;    /* top y of current buffered strip (-1 = empty) */
     int  strip_h;    /* height of current buffered strip (8 or 16) */
     u8   capture_blur;
@@ -566,7 +567,14 @@ static void tony_flush_strip(tony_jpg_src_t *s)
     lcd_wait_busy();
     lcd_set_draw_area(0, 239, (u16)s->strip_y, (u16)y2);
     lcd_draw_kistart((u8 *)s->strip, 0, 239, (u16)s->strip_y, (u16)y2);
-    lcd_wait_busy();
+    if (s->strip_alt) {
+        /* Ping-pong swap: CPU decodes the next 16 rows while SPI DMA sends this strip */
+        u16 *tmp = s->strip;
+        s->strip = s->strip_alt;
+        s->strip_alt = tmp;
+    } else {
+        lcd_wait_busy();
+    }
     s->strip_y = -1;
 }
 
@@ -665,10 +673,12 @@ static int tony_draw_jpeg_common(const u8 *mem_ptr, u32 flash_addr, u32 len, u8 
     } jpeg_workspace_t;
     jpeg_workspace_t *work = lv_mem_alloc(sizeof(*work));
     if (!work) { return -1; }
-    u16 *strip = (u16 *)lv_mem_alloc(240 * 16 * 2);
+    u16 *strip0 = (u16 *)lv_mem_alloc(240 * 16 * 2);
+    u16 *strip1 = strip0 ? (u16 *)lv_mem_alloc(240 * 16 * 2) : NULL;
     tony_jpg_src_t src = {
         .mem_ptr = mem_ptr, .flash_addr = flash_addr, .len = len, .pos = 0,
-        .strip = strip, .strip_y = -1, .strip_h = 0, .capture_blur = capture_blur
+        .strip = strip0, .strip_alt = strip1, .strip_y = -1, .strip_h = 0,
+        .capture_blur = capture_blur
     };
     JRESULT r = jd_prepare(&work->jd, tony_jpg_in, work->scratch.pool, sizeof(work->scratch.pool), &src);
     if (r == JDR_OK && (work->jd.width != 240 || work->jd.height != 240)) { r = JDR_FMT1; }
@@ -677,7 +687,10 @@ static int tony_draw_jpeg_common(const u8 *mem_ptr, u32 flash_addr, u32 len, u8 
         r = jd_decomp(&work->jd, tony_jpg_out, 0);
         if (r == JDR_OK) { tony_flush_strip(&src); }
     }
-    if (strip) { lv_mem_free(strip); }
+    /* Wait for final ping-pong SPI DMA transfer before freeing strip buffers */
+    lcd_wait_busy();
+    if (strip1) { lv_mem_free(strip1); }
+    if (strip0) { lv_mem_free(strip0); }
     if (r == JDR_OK && capture_blur) { tony_blur_finish(work->scratch.blur); }
     lv_mem_free(work);
     return (r == JDR_OK) ? 0 : -1;
@@ -685,7 +698,7 @@ static int tony_draw_jpeg_common(const u8 *mem_ptr, u32 flash_addr, u32 len, u8 
 
 static int tony_draw_flash_jpeg(u32 flash_addr, u32 len)
 {
-    return tony_draw_jpeg_common(NULL, flash_addr, len, 1);
+    return tony_draw_jpeg_common(NULL, flash_addr, len, 0);
 }
 
 static int tony_draw_flash_avi_frame(u32 flash_addr, u32 len)
@@ -695,7 +708,7 @@ static int tony_draw_flash_avi_frame(u32 flash_addr, u32 len)
 
 static int tony_draw_mem_jpeg(const u8 *data, u32 len)
 {
-    return tony_draw_jpeg_common(data, 0, len, 1);
+    return tony_draw_jpeg_common(data, 0, len, 0);
 }
 
 /* Find next '00dc'/'00db' JPEG frame inside an AVI stored in flash */

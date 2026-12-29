@@ -19,7 +19,7 @@ Built for BG02 LJ733_MB_V1.5, V35922 layout, 2 MiB flash and chip key 0xB165. Ve
 
 | File                                                             | Target                                     | Size          | SHA-256                                                            |
 | ---------------------------------------------------------------- | ------------------------------------------ | ------------- | ------------------------------------------------------------------ |
-| [`tony-e-badge-bg02-v1.11.1.ufw`](tony-e-badge-bg02-v1.11.1.ufw) | BG02 (`LJ733_MB_V1.5`, `V35922`, `0xB165`) | `1,217,760` B | `c15a260926410c7e32d199a655be689866f216db4ccd3f92b3c04671bac4f213` |
+| [`tony-e-badge-bg02-v1.11.1.ufw`](tony-e-badge-bg02-v1.11.1.ufw) | BG02 (`LJ733_MB_V1.5`, `V35922`, `0xB165`) | `1,213,664` B | `6070bdf8086c4965efb2bfea7a02b40989038bfe0f7c824c4b1de0cd37263e47` |
 
 Verify the checksum before flashing:
 
@@ -29,7 +29,7 @@ shasum -a 256 firmware/bg02/tony-e-badge-bg02-v1.11.1.ufw
 
 ### Reference flash layout
 
-- `PRCT`: `0x000000..0x0F9000` (`app.bin` = `985,312` B before packaging)
+- `PRCT`: `0x000000..0x0F9000` (`app.bin` = `981,728` B before packaging)
 - `VM`: `0x0F9000..0x104000` (44 KiB)
 - `MODE`: `0x104000..0x18D000`
 - `RESFS`: `0x18D000..0x1FB000`
