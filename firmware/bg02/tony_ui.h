@@ -48,6 +48,7 @@ static u8  g_tgame_id     = 0;
 static u32 g_tavi_cursor  = 12;
 static u32 g_tslide_ms    = 0;
 static u32 g_tpage_enter_ms = 0;
+static u32 g_tgal_swipe_ms  = 0;
 static u8  g_tmedia_need_draw = 1;
 
 static int tony_page_ready(void)
@@ -59,11 +60,13 @@ static lv_obj_t *g_tscr_gal, *g_tscr_menu, *g_tscr_shade, *g_tscr_games, *g_tscr
 static lv_obj_t *g_tscr_light, *g_tscr_del, *g_tscr_set, *g_tscr_pwr, *g_tscr_find;
 static lv_obj_t *g_tlbl_gal_rx, *g_tlbl_menu_clk, *g_tlbl_shade_clk, *g_tlbl_shade_info;
 static lv_obj_t *g_tlbl_shade_bat, *g_tlbl_shade_ble, *g_tlbl_shade_br, *g_tbar_shade_bat;
+static lv_obj_t *g_tbtn_shade_ble, *g_tlbl_shade_ble_btn;
+static lv_obj_t *g_tbtn_set_ble, *g_tlbl_set_ble_btn;
 static lv_obj_t *g_tlbl_set_br, *g_tbar_set_br, *g_tbar_set_vol;
 static lv_obj_t *g_tlbl_del_info, *g_tlbl_games_hdr, *g_tlbl_games_more;
 static lv_obj_t *g_tbtn_games[4], *g_tlbl_games[4];
 static lv_obj_t *g_tplay_score, *g_tplay_aux, *g_tplay_over;
-static lv_obj_t *g_tspr[16]; /* recycled sprite pool for all 8 games (zero per-frame alloc) */
+static lv_obj_t *g_tspr[16]; /* recycled sprite pool for all 12 games (zero per-frame alloc) */
 
 static void tony_fmt_clock(char *buf, int sz)
 {
@@ -96,15 +99,23 @@ static void tony_show_gallery(void)
 }
 static void tony_show_settings(void) { tony_show_page_raw(TONY_PAGE_SETTINGS, 0); }
 
-/* --- Lightweight 8-Game Engine (shared union < 512 bytes RAM) ------------ */
+/* --- Lightweight 12-Game Engine (shared struct < 512 bytes RAM) ---------- */
 static u32 g_trng = 0x12345678UL;
 static u32 tony_rand(void) { g_trng = g_trng * 1664525UL + 1013904223UL; return g_trng >> 16; }
+
+/* 32-step integer cosine table (scaled x100) for Orbit Dash */
+static const int8_t g_tcos32[32] = {
+    100,  98,  92,  83,  71,  56,  38,  20,
+      0, -20, -38, -56, -71, -83, -92, -98,
+   -100, -98, -92, -83, -71, -56, -38, -20,
+      0,  20,  38,  56,  71,  83,  92,  98
+};
 
 typedef struct {
     int score, aux, over, started;
     int px, py, tx, ty, vx, vy;
     int bx, by, bvx, bvy;
-    int x[8], y[8], v[8], f[8];
+    int x[12], y[12], v[8], f[8];
     u8  seq[16];
     int seq_len, step, show_idx, showing;
     u32 t0, t_last, t_next;
@@ -148,11 +159,12 @@ static void tony_game_start(u8 id)
     lv_obj_add_flag(g_tplay_over, LV_OBJ_FLAG_HIDDEN);
     lv_obj_clear_flag(g_tplay_aux, LV_OBJ_FLAG_HIDDEN);
 
-    static const u32 bg_cols[8] = {
+    static const u32 bg_cols[12] = {
         0x071447, 0x173085, 0x0C1B33, 0x130F2E,
-        0x0B1120, 0x090D1F, 0x102418, 0x060918
+        0x0B1120, 0x090D1F, 0x102418, 0x060918,
+        0x081026, 0x120A1E, 0x071A12, 0x0B0820
     };
-    lv_obj_set_style_bg_color(g_tscr_play, lv_color_hex(bg_cols[id & 7]), 0);
+    lv_obj_set_style_bg_color(g_tscr_play, lv_color_hex(bg_cols[id < 12 ? id : 0]), 0);
 
     if (id == 0) { /* Balloon Pop */
         TG.aux = 60;
@@ -163,7 +175,7 @@ static void tony_game_start(u8 id)
             TG.f[i] = (int)(tony_rand() % 6);
         }
     } else if (id == 1) { /* Tower Stack */
-        TG.px = 120; TG.vx = 4; TG.py = 56; TG.tx = 120; TG.ty = 200;
+        TG.px = 120; TG.vx = 4; TG.py = 56; TG.tx = 120; TG.ty = 196;
         lv_obj_add_flag(g_tplay_aux, LV_OBJ_FLAG_HIDDEN);
     } else if (id == 2) { /* Flappy Dot */
         TG.py = 120; TG.vy = 0;
@@ -188,13 +200,35 @@ static void tony_game_start(u8 id)
         lv_obj_add_flag(g_tplay_aux, LV_OBJ_FLAG_HIDDEN);
     } else if (id == 6) { /* Whack-a-Mole */
         TG.aux = 30; TG.bx = -1; TG.t_next = TG.t0 + 350;
-    } else { /* Space Dodge */
+    } else if (id == 7) { /* Space Dodge */
         TG.px = TG.tx = 120; TG.py = TG.ty = 150;
         for (int i = 0; i < 6; i++) {
             TG.x[i] = 40 + (int)(tony_rand() % 160);
             TG.y[i] = -i * 40;
             TG.v[i] = 3 + (i % 3);
         }
+        lv_obj_add_flag(g_tplay_aux, LV_OBJ_FLAG_HIDDEN);
+    } else if (id == 8) { /* Neon Pong */
+        TG.px = TG.tx = 120; TG.py = 120; /* py = AI x */
+        TG.bx = 120; TG.by = 120; TG.bvx = 3; TG.bvy = 3;
+        TG.aux = 3; /* lives */
+    } else if (id == 9) { /* Reflex Tap */
+        TG.started = 0; /* 0=waiting red, 1=GO green, 2=result pause */
+        TG.aux = 0; /* last ms */
+        TG.t_next = TG.t0 + 1400UL + (tony_rand() % 2400UL);
+    } else if (id == 10) { /* Mini Snake */
+        TG.seq_len = 4; TG.vx = 1; TG.vy = 0;
+        for (int i = 0; i < 4; i++) { TG.x[i] = 7 - i; TG.y[i] = 7; }
+        TG.bx = 10; TG.by = 7; /* apple in 15x15 grid */
+        TG.t_next = TG.t0 + 180;
+        lv_obj_add_flag(g_tplay_aux, LV_OBJ_FLAG_HIDDEN);
+    } else { /* 11: Orbit Dash */
+        TG.px = 0;   /* player angle 0..31 */
+        TG.py = 1;   /* 1=outer ring (r=78), 0=inner ring (r=48) */
+        TG.x[0] = 16; TG.f[0] = 1; /* obstacle 0 angle + ring */
+        TG.x[1] = 24; TG.f[1] = 0; /* obstacle 1 angle + ring */
+        TG.bx = 8;    TG.by = 0;   /* coin angle + ring */
+        TG.t_next = TG.t0 + 75;
         lv_obj_add_flag(g_tplay_aux, LV_OBJ_FLAG_HIDDEN);
     }
     tony_show_page(TONY_PAGE_PLAY);
@@ -296,17 +330,23 @@ static void tony_game_tick(void)
         tony_spr_box(2, 24,  124, 92, 92, lit == 2 ? qcol[2] : qdim[2], 14);
         tony_spr_box(3, 124, 124, 92, 92, lit == 3 ? qcol[3] : qdim[3], 14);
     } else if (g_tgame_id == 5) { /* Brick Breaker */
-        TG.px += (TG.tx - TG.px) / 3;
+        TG.px += (TG.tx - TG.px) / 2;
         TG.bx += TG.bvx; TG.by += TG.bvy;
-        if (TG.bx < 22 || TG.bx > 218) { TG.bvx = -TG.bvx; }
-        if (TG.by < 22) { TG.bvy = -TG.bvy; }
-        if (TG.by > 180 && TG.by < 194 && TG.bx > TG.px - 28 && TG.bx < TG.px + 28 && TG.bvy > 0) {
+        if (TG.bx < 24) { TG.bx = 24; TG.bvx = TG.bvx < 0 ? -TG.bvx : TG.bvx; }
+        if (TG.bx > 216) { TG.bx = 216; TG.bvx = TG.bvx > 0 ? -TG.bvx : TG.bvx; }
+        if (TG.by < 34) { TG.by = 34; TG.bvy = TG.bvy < 0 ? -TG.bvy : TG.bvy; }
+        if (TG.by > 180 && TG.by < 196 && TG.bx > TG.px - 30 && TG.bx < TG.px + 30 && TG.bvy > 0) {
             TG.bvy = -TG.bvy;
+            int nbvx = (TG.bx - TG.px) / 6;
+            if (nbvx == 0) { nbvx = (TG.bvx >= 0) ? 2 : -2; }
+            if (nbvx > 5) { nbvx = 5; }
+            if (nbvx < -5) { nbvx = -5; }
+            TG.bvx = nbvx;
         }
         if (TG.by > 234) { TG.over = 1; return; }
         int left = 0;
         for (int i = 0; i < 8; i++) {
-            int r = i / 4, c = i % 4, rx = 44 + c * 39, ry = 48 + r * 20;
+            int r = i / 4, c = i % 4, rx = 44 + c * 39, ry = 52 + r * 20;
             if (TG.f[i]) {
                 if (TG.bx > rx - 5 && TG.bx < rx + 39 && TG.by > ry - 5 && TG.by < ry + 19) {
                     TG.f[i] = 0; TG.bvy = -TG.bvy; TG.score += 10;
@@ -318,8 +358,13 @@ static void tony_game_tick(void)
                 lv_obj_add_flag(g_tspr[2 + i], LV_OBJ_FLAG_HIDDEN);
             }
         }
-        if (!left) { TG.over = 1; return; }
-        tony_spr_box(0, TG.px - 24, 186, 48, 10, 0x38BDF8, 5);
+        if (!left) {
+            /* Cleared wave! Bonus +50 and respawn fresh bricks */
+            TG.score += 50;
+            for (int i = 0; i < 8; i++) { TG.f[i] = 1; }
+            TG.by = 156; TG.bvy = -3;
+        }
+        tony_spr_box(0, TG.px - 26, 186, 52, 10, 0x38BDF8, 5);
         tony_spr_box(1, TG.bx - 5, TG.by - 5, 10, 10, 0xFFFFFF, LV_RADIUS_CIRCLE);
     } else if (g_tgame_id == 6) { /* Whack-a-Mole */
         static const int mx[6] = {120, 170, 170, 120, 70, 70};
@@ -336,9 +381,9 @@ static void tony_game_tick(void)
         for (int i = 0; i < 6; i++) {
             tony_spr_box(i, mx[i] - 18, my[i] - 18, 36, 36, (TG.bx == i) ? 0xFACC15 : 0x06120B, LV_RADIUS_CIRCLE);
         }
-    } else { /* Space Dodge */
-        TG.px += (TG.tx - TG.px) / 3;
-        TG.py += (TG.ty - TG.py) / 3;
+    } else if (g_tgame_id == 7) { /* Space Dodge */
+        TG.px += (TG.tx - TG.px) / 2;
+        TG.py += (TG.ty - TG.py) / 2;
         TG.score = (int)((now - TG.t0) / 250UL);
         tony_spr_box(0, TG.px - 8, TG.py - 8, 16, 16, 0x38BDF8, LV_RADIUS_CIRCLE);
         for (int i = 0; i < 6; i++) {
@@ -348,6 +393,115 @@ static void tony_game_tick(void)
             if (dx * dx + dy * dy < 225) { TG.over = 1; return; }
             tony_spr_box(1 + i, TG.x[i] - 7, TG.y[i] - 7, 14, 14, 0xF97316, LV_RADIUS_CIRCLE);
         }
+    } else if (g_tgame_id == 8) { /* Neon Pong */
+        TG.px += (TG.tx - TG.px) / 2;
+        /* AI tracks ball with capped speed */
+        if (TG.py < TG.bx - 4) { TG.py += 3; }
+        else if (TG.py > TG.bx + 4) { TG.py -= 3; }
+        if (TG.py < 52) { TG.py = 52; }
+        if (TG.py > 188) { TG.py = 188; }
+        TG.bx += TG.bvx; TG.by += TG.bvy;
+        if (TG.bx < 24) { TG.bx = 24; TG.bvx = -TG.bvx; }
+        if (TG.bx > 216) { TG.bx = 216; TG.bvx = -TG.bvx; }
+        /* Bottom player paddle */
+        if (TG.by >= 180 && TG.by <= 194 && TG.bx >= TG.px - 30 && TG.bx <= TG.px + 30 && TG.bvy > 0) {
+            TG.bvy = -(TG.bvy < 6 ? TG.bvy + 1 : 6);
+            TG.bvx = (TG.bx - TG.px) / 6;
+            if (TG.bvx == 0) { TG.bvx = 2; }
+            TG.score++;
+        }
+        /* Top AI paddle */
+        if (TG.by <= 60 && TG.by >= 46 && TG.bx >= TG.py - 28 && TG.bx <= TG.py + 28 && TG.bvy < 0) {
+            TG.bvy = -TG.bvy;
+        }
+        if (TG.by < 26) {
+            TG.score += 3;
+            TG.bx = 120; TG.by = 120; TG.bvx = (tony_rand() & 1) ? 3 : -3; TG.bvy = 3;
+        } else if (TG.by > 224) {
+            if (--TG.aux <= 0) { TG.over = 1; return; }
+            TG.bx = 120; TG.by = 120; TG.bvx = (tony_rand() & 1) ? 3 : -3; TG.bvy = -3;
+        }
+        tony_spr_box(0, TG.px - 26, 186, 52, 10, 0x38BDF8, 5);
+        tony_spr_box(1, TG.py - 24, 48,  48, 10, 0xF43F5E, 5);
+        tony_spr_box(2, TG.bx - 6,  TG.by - 6, 12, 12, 0xFACC15, LV_RADIUS_CIRCLE);
+    } else if (g_tgame_id == 9) { /* Reflex Tap */
+        if (TG.started == 0 && now >= TG.t_next) {
+            TG.started = 1;
+            TG.t_last = now;
+        } else if (TG.started == 2 && now >= TG.t_next) {
+            TG.started = 0;
+            TG.t_next = now + 1300UL + (tony_rand() % 2300UL);
+        }
+        u32 col = (TG.started == 1) ? 0x22C55E : (TG.started == 2 ? 0x38BDF8 : 0xEF4444);
+        tony_spr_box(0, 65, 65, 110, 110, col, LV_RADIUS_CIRCLE);
+    } else if (g_tgame_id == 10) { /* Mini Snake */
+        if (now >= TG.t_next) {
+            TG.t_next = now + (TG.score > 6 ? 140 : 185);
+            int nx = TG.x[0] + TG.vx, ny = TG.y[0] + TG.vy;
+            if (nx < 1 || nx > 13 || ny < 2 || ny > 13) { TG.over = 1; return; }
+            for (int i = 0; i < TG.seq_len; i++) {
+                if (TG.x[i] == nx && TG.y[i] == ny) { TG.over = 1; return; }
+            }
+            int ate = (nx == TG.bx && ny == TG.by);
+            if (ate) {
+                TG.score++;
+                if (TG.seq_len < 12) { TG.seq_len++; }
+                TG.bx = 2 + (int)(tony_rand() % 11);
+                TG.by = 3 + (int)(tony_rand() % 10);
+            }
+            for (int i = TG.seq_len - 1; i > 0; i--) {
+                TG.x[i] = TG.x[i - 1];
+                TG.y[i] = TG.y[i - 1];
+            }
+            TG.x[0] = nx; TG.y[0] = ny;
+        }
+        for (int i = 0; i < 12; i++) {
+            if (i < TG.seq_len) {
+                tony_spr_box(i, 15 + TG.x[i] * 14, 15 + TG.y[i] * 14, 12, 12, i == 0 ? 0x4ADE80 : 0x16A34A, 4);
+            } else {
+                lv_obj_add_flag(g_tspr[i], LV_OBJ_FLAG_HIDDEN);
+            }
+        }
+        tony_spr_box(12, 15 + TG.bx * 14, 15 + TG.by * 14, 12, 12, 0xEF4444, LV_RADIUS_CIRCLE);
+    } else { /* 11: Orbit Dash */
+        if (now >= TG.t_next) {
+            TG.t_next = now + 70;
+            TG.px = (TG.px + 1) & 31;
+            /* Move obstacles slowly counter-clockwise */
+            if ((TG.px & 1) == 0) {
+                TG.x[0] = (TG.x[0] - 1) & 31;
+                TG.x[1] = (TG.x[1] - 1) & 31;
+            }
+            /* Check coin pickup */
+            if (TG.px == TG.bx && TG.py == TG.by) {
+                TG.score += 5;
+                TG.bx = (TG.px + 10 + (int)(tony_rand() % 12)) & 31;
+                TG.by = (int)(tony_rand() & 1);
+            }
+            /* Check obstacle collision */
+            for (int i = 0; i < 2; i++) {
+                int d = (TG.px - TG.x[i]) & 31;
+                if ((d == 0 || d == 1 || d == 31) && TG.py == TG.f[i]) {
+                    TG.over = 1; return;
+                }
+            }
+        }
+        /* Draw center hub + player + 2 obstacles + coin */
+        tony_spr_box(0, 108, 108, 24, 24, 0x1E293B, LV_RADIUS_CIRCLE);
+        int pr = TG.py ? 78 : 48;
+        int px = 120 + (g_tcos32[TG.px] * pr) / 100;
+        int py = 120 + (g_tcos32[(TG.px + 24) & 31] * pr) / 100;
+        tony_spr_box(1, px - 9, py - 9, 18, 18, 0x38BDF8, LV_RADIUS_CIRCLE);
+        for (int i = 0; i < 2; i++) {
+            int r = TG.f[i] ? 78 : 48;
+            int ox = 120 + (g_tcos32[TG.x[i]] * r) / 100;
+            int oy = 120 + (g_tcos32[(TG.x[i] + 24) & 31] * r) / 100;
+            tony_spr_box(2 + i, ox - 8, oy - 8, 16, 16, 0xEF4444, LV_RADIUS_CIRCLE);
+        }
+        int cr = TG.by ? 78 : 48;
+        int cx = 120 + (g_tcos32[TG.bx] * cr) / 100;
+        int cy = 120 + (g_tcos32[(TG.bx + 24) & 31] * cr) / 100;
+        tony_spr_box(4, cx - 7, cy - 7, 14, 14, 0xFACC15, LV_RADIUS_CIRCLE);
     }
 
     if (shown_score != TG.score) {
@@ -358,8 +512,11 @@ static void tony_game_tick(void)
     shown_aux = TG.aux;
     if (g_tgame_id == 0 || g_tgame_id == 6) {
         lv_label_set_text_fmt(g_tplay_aux, "%ds", TG.aux);
-    } else if (g_tgame_id == 3) {
+    } else if (g_tgame_id == 3 || g_tgame_id == 8) {
         lv_label_set_text_fmt(g_tplay_aux, "HP %d", TG.aux);
+    } else if (g_tgame_id == 9) {
+        if (TG.aux > 0) { lv_label_set_text_fmt(g_tplay_aux, "%dms", TG.aux); }
+        else { lv_label_set_text(g_tplay_aux, "WAIT"); }
     }
 }
 
@@ -369,6 +526,20 @@ static void tony_play_touch_cb(lv_event_t *e)
     if (!in) { return; }
     lv_point_t pt;
     lv_indev_get_point(in, &pt);
+    lv_event_code_t code = lv_event_get_code(e);
+
+    /* Continuous drag support for paddle & ship games */
+    if (code == LV_EVENT_PRESSING) {
+        if (TG.over) { return; }
+        if (g_tgame_id == 3 || g_tgame_id == 5 || g_tgame_id == 8) {
+            TG.tx = pt.x < 46 ? 46 : (pt.x > 194 ? 194 : pt.x);
+        } else if (g_tgame_id == 7) {
+            TG.tx = pt.x < 44 ? 44 : (pt.x > 196 ? 196 : pt.x);
+            TG.ty = pt.y < 44 ? 44 : (pt.y > 196 ? 196 : pt.y);
+        }
+        return;
+    }
+
     if (TG.over) { tony_game_start(g_tgame_id); return; }
 
     if (g_tgame_id == 0) {
@@ -385,7 +556,7 @@ static void tony_play_touch_cb(lv_event_t *e)
         TG.started = 1;
     } else if (g_tgame_id == 2) {
         TG.started = 1; TG.vy = -5;
-    } else if (g_tgame_id == 3 || g_tgame_id == 5) {
+    } else if (g_tgame_id == 3 || g_tgame_id == 5 || g_tgame_id == 8) {
         TG.tx = pt.x < 46 ? 46 : (pt.x > 194 ? 194 : pt.x);
     } else if (g_tgame_id == 4 && !TG.showing) {
         int q = (pt.x >= 120 ? 1 : 0) + (pt.y >= 120 ? 2 : 0);
@@ -408,28 +579,89 @@ static void tony_play_touch_cb(lv_event_t *e)
     } else if (g_tgame_id == 7) {
         TG.tx = pt.x < 44 ? 44 : (pt.x > 196 ? 196 : pt.x);
         TG.ty = pt.y < 44 ? 44 : (pt.y > 196 ? 196 : pt.y);
+    } else if (g_tgame_id == 9) {
+        if (TG.started == 1) {
+            int ms = (int)(timer_get_ms() - TG.t_last);
+            TG.aux = ms;
+            TG.score += (ms < 300) ? 3 : ((ms < 500) ? 2 : 1);
+            TG.started = 2;
+            TG.t_next = timer_get_ms() + 900;
+        } else if (TG.started == 0) {
+            TG.over = 1; /* tapped too early! */
+        }
+    } else if (g_tgame_id == 10) {
+        int dx = pt.x - 120, dy = pt.y - 120;
+        if ((dx < 0 ? -dx : dx) > (dy < 0 ? -dy : dy)) {
+            if (TG.vx == 0) { TG.vx = dx > 0 ? 1 : -1; TG.vy = 0; }
+        } else {
+            if (TG.vy == 0) { TG.vy = dy > 0 ? 1 : -1; TG.vx = 0; }
+        }
+    } else if (g_tgame_id == 11) {
+        TG.py ^= 1; /* toggle inner/outer orbit */
     }
-    (void)e;
 }
 
 /* --- Gallery / Menu / Shade / Settings / Power Callbacks ----------------- */
 static void tony_refresh_games_list(void)
 {
-    static const char *const gnames[8] = {
+    static const char *const gnames[12] = {
         "Balloon Pop", "Tower Stack", "Flappy Dot", "Catch Stars",
-        "Color Ring",  "Brick Breaker", "Whack-a-Mole", "Space Dodge"
+        "Color Ring",  "Brick Breaker", "Whack-a-Mole", "Space Dodge",
+        "Neon Pong",   "Reflex Tap",  "Mini Snake", "Orbit Dash"
     };
-    static const u32 gcols[8] = {
+    static const u32 gcols[12] = {
         0x38BDF8, 0xF59E0B, 0x22C55E, 0xA855F7,
-        0xEC4899, 0xF97316, 0x84CC16, 0x06B6D4
+        0xEC4899, 0xF97316, 0x84CC16, 0x06B6D4,
+        0xF43F5E, 0x22C55E, 0x4ADE80, 0x818CF8
     };
-    lv_label_set_text_fmt(g_tlbl_games_hdr, "Games  %d/2", g_tgames_page + 1);
+    lv_label_set_text_fmt(g_tlbl_games_hdr, "Games  %d/3", g_tgames_page + 1);
     for (int i = 0; i < 4; i++) {
         int idx = g_tgames_page * 4 + i;
         lv_label_set_text(g_tlbl_games[i], gnames[idx]);
         lv_obj_set_style_border_color(g_tbtn_games[i], lv_color_hex(gcols[idx]), 0);
     }
-    lv_label_set_text(g_tlbl_games_more, g_tgames_page == 0 ? "More games >" : "< Back games");
+    lv_label_set_text(g_tlbl_games_more, g_tgames_page < 2 ? "Next >" : "Page 1");
+}
+
+static void tony_ble_refresh(void)
+{
+    u8 on = g_ble_want_on ? 1 : 0;
+    u8 conn = bt_rcsp_ble_conn_num() ? 1 : 0;
+    const char *card_txt = !on ? (LV_SYMBOL_BLUETOOTH " Off") :
+                           (conn ? (LV_SYMBOL_BLUETOOTH " Linked") : (LV_SYMBOL_BLUETOOTH " On"));
+    u32 card_col = !on ? 0x64748B : (conn ? 0x4ADE80 : 0x38BDF8);
+    if (g_tlbl_shade_ble) {
+        lv_label_set_text(g_tlbl_shade_ble, card_txt);
+        lv_obj_set_style_text_color(g_tlbl_shade_ble, lv_color_hex(card_col), 0);
+    }
+    const char *btn_txt = !on ? (LV_SYMBOL_BLUETOOTH " Off") :
+                          (conn ? (LV_SYMBOL_BLUETOOTH " Link") : (LV_SYMBOL_BLUETOOTH " On"));
+    u32 bg = !on ? 0x1E293B : (conn ? 0x0B2F26 : 0x172554);
+    u32 bd = !on ? 0x475569 : (conn ? 0x4ADE80 : 0x38BDF8);
+    if (g_tbtn_shade_ble && g_tlbl_shade_ble_btn) {
+        lv_obj_set_style_bg_color(g_tbtn_shade_ble, lv_color_hex(bg), 0);
+        lv_obj_set_style_border_color(g_tbtn_shade_ble, lv_color_hex(bd), 0);
+        lv_label_set_text(g_tlbl_shade_ble_btn, btn_txt);
+    }
+    if (g_tbtn_set_ble && g_tlbl_set_ble_btn) {
+        lv_obj_set_style_bg_color(g_tbtn_set_ble, lv_color_hex(bg), 0);
+        lv_obj_set_style_border_color(g_tbtn_set_ble, lv_color_hex(bd), 0);
+        lv_label_set_text(g_tlbl_set_ble_btn, btn_txt);
+    }
+}
+
+static void tony_ble_toggle_cb(lv_event_t *e)
+{
+    if (e && !tony_page_ready()) { return; }
+    if (g_ble_want_on) {
+        g_ble_want_on = 0;
+        ble_off();
+    } else {
+        g_tony_superband_mode = 1;
+        g_ble_want_on = 1;
+        ble_on();
+    }
+    tony_ble_refresh();
 }
 
 static void tony_refresh_shade(void)
@@ -452,10 +684,7 @@ static void tony_refresh_shade(void)
         lv_obj_set_style_bg_color(g_tbar_shade_bat, lv_color_hex(bcol), 0);
     }
 
-    u8 ble_ok = bt_rcsp_ble_conn_num() ? 1 : 0;
-    lv_label_set_text(g_tlbl_shade_ble,
-        ble_ok ? (LV_SYMBOL_BLUETOOTH " Linked") : (LV_SYMBOL_BLUETOOTH " Ready"));
-    lv_obj_set_style_text_color(g_tlbl_shade_ble, lv_color_hex(ble_ok ? 0x38BDF8 : 0x94A3B8), 0);
+    tony_ble_refresh();
 
     lv_label_set_text_fmt(g_tlbl_shade_info, "Free %uK  |  %u/6 media",
         (unsigned)(tony_media_free_bytes() / 1024UL), (unsigned)g_tony_dir.count);
@@ -666,6 +895,7 @@ static void tony_show_page_raw(tony_page_t p, u8 push_hist)
     } else if (p == TONY_PAGE_SETTINGS) {
         tony_brightness_refresh();
         tony_volume_update(0);
+        tony_ble_refresh();
         lv_scr_load(g_tscr_set);
     } else if (p == TONY_PAGE_POWER) {
         lv_scr_load(g_tscr_pwr);
@@ -691,10 +921,17 @@ static void tony_open_update(lv_event_t *e)
 
 static void tony_gal_gesture_cb(lv_event_t *e)
 {
-    lv_dir_t d = lv_indev_get_gesture_dir(lv_indev_get_act());
+    lv_indev_t *in = lv_indev_get_act();
+    lv_dir_t d = lv_indev_get_gesture_dir(in);
     u8 total = (u8)(TONY_BUILTIN_WP_COUNT + g_tony_dir.count);
-    if (d == LV_DIR_BOTTOM) { tony_show_page(TONY_PAGE_SHADE); return; }
+    if (d == LV_DIR_BOTTOM) {
+        g_tgal_swipe_ms = timer_get_ms();
+        tony_show_page(TONY_PAGE_SHADE);
+        return;
+    }
     if ((d == LV_DIR_LEFT || d == LV_DIR_RIGHT) && total > 1) {
+        g_tgal_swipe_ms = timer_get_ms();
+        if (in) { lv_indev_wait_release(in); }
         if (d == LV_DIR_LEFT) { g_tgallery_idx = (u8)((g_tgallery_idx + 1) % total); }
         else { g_tgallery_idx = (u8)((g_tgallery_idx + total - 1) % total); }
         g_tmedia_need_draw = 1;
@@ -703,7 +940,13 @@ static void tony_gal_gesture_cb(lv_event_t *e)
     }
     (void)e;
 }
-static void tony_gal_tap_cb(lv_event_t *e) { (void)e; tony_show_page(TONY_PAGE_MENU); }
+static void tony_gal_tap_cb(lv_event_t *e)
+{
+    (void)e;
+    /* Ignore tap immediately after swiping photos or entering Gallery */
+    if (!tony_page_ready() || (timer_get_ms() - g_tgal_swipe_ms) < 400UL) { return; }
+    tony_show_page(TONY_PAGE_MENU);
+}
 static void tony_shade_cb(lv_event_t *e)
 {
     if (e && !tony_page_ready()) { return; }
@@ -747,10 +990,21 @@ static void tony_light_tap_cb(lv_event_t *e)
 }
 static void tony_game_pick_cb(lv_event_t *e)
 {
+    if (e && !tony_page_ready()) { return; }
     int slot = (int)(size_t)lv_event_get_user_data(e);
     tony_game_start((u8)(g_tgames_page * 4 + slot));
 }
-static void tony_game_more_cb(lv_event_t *e) { (void)e; g_tgames_page ^= 1; tony_refresh_games_list(); }
+static void tony_game_more_cb(lv_event_t *e)
+{
+    if (e && !tony_page_ready()) { return; }
+    g_tgames_page = (u8)((g_tgames_page + 1) % 3);
+    tony_refresh_games_list();
+}
+static void tony_game_exit_cb(lv_event_t *e)
+{
+    if (e && !tony_page_ready()) { return; }
+    tony_show_page_raw(TONY_PAGE_GAMES, 0);
+}
 static void tony_del_ok_cb(lv_event_t *e)
 {
     (void)e;
@@ -865,6 +1119,18 @@ static void tony_ui_timer_cb(lv_timer_t *t)
 
     if (g_tpage == TONY_PAGE_PLAY) {
         tony_game_tick();
+        return;
+    }
+
+    /* Keep live BLE connection & battery indicators fresh while Shade/Settings is open */
+    if (g_tpage == TONY_PAGE_SHADE || g_tpage == TONY_PAGE_SETTINGS) {
+        static u32 last_stat_ms;
+        u32 now = timer_get_ms();
+        if (now - last_stat_ms >= 500UL) {
+            last_stat_ms = now;
+            if (g_tpage == TONY_PAGE_SHADE) { tony_refresh_shade(); }
+            else { tony_ble_refresh(); }
+        }
         return;
     }
 
@@ -1093,40 +1359,45 @@ static void tony_ui_build(void)
     lv_obj_set_style_text_color(g_tlbl_shade_info, lv_color_hex(0xCBD5E1), 0);
     lv_obj_align(g_tlbl_shade_info, LV_ALIGN_BOTTOM_MID, 0, -7);
 
-    lv_obj_t *sbr = tony_mk_tile(g_tscr_shade, -46, 114, 84, 34, 0x172554, 0x38BDF8, LV_SYMBOL_EYE_OPEN " 70%", tony_set_br_cb, NULL);
+    g_tbtn_shade_ble = tony_mk_tile(g_tscr_shade, -46, 114, 84, 34, 0x172554, 0x38BDF8, LV_SYMBOL_BLUETOOTH " On", tony_ble_toggle_cb, NULL);
+    g_tlbl_shade_ble_btn = lv_obj_get_child(g_tbtn_shade_ble, 0);
+    lv_obj_t *sbr = tony_mk_tile(g_tscr_shade,  46, 114, 84, 34, 0x2E230B, 0xFACC15, LV_SYMBOL_EYE_OPEN " 70%", tony_set_br_cb, NULL);
     g_tlbl_shade_br = lv_obj_get_child(sbr, 0);
-    tony_mk_tile(g_tscr_shade,  46, 114, 84, 34, 0x2E230B, 0xFACC15, LV_SYMBOL_CHARGE " Torch",   tony_menu_btn_cb, (void *)2);
     tony_mk_tile(g_tscr_shade, -46, 154, 84, 34, 0x1E1B4B, 0x818CF8, LV_SYMBOL_SETTINGS " Setup", tony_menu_btn_cb, (void *)5);
     tony_mk_tile(g_tscr_shade,  46, 154, 84, 34, 0x0B2F26, 0x38AE82, LV_SYMBOL_DOWNLOAD " OTA",   tony_open_update, NULL);
     tony_mk_tile(g_tscr_shade,   0, 196, 92, 26, 0x1E293B, 0x475569, LV_SYMBOL_UP " Close",       tony_shade_cb, NULL);
 
-    /* 4. Games Menu (2 pages x 4 games) */
+    /* 4. Games Menu (3 pages x 4 games, swipe right = Back) */
     g_tscr_games = lv_obj_create(NULL);
     lv_obj_clear_flag(g_tscr_games, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_style_bg_color(g_tscr_games, lv_color_hex(0x0A1024), 0);
+    lv_obj_add_event_cb(g_tscr_games, tony_back_gesture_cb, LV_EVENT_GESTURE, NULL);
     tony_mk_blur_bg(g_tscr_games);
     g_tlbl_games_hdr = lv_label_create(g_tscr_games);
     lv_obj_set_style_text_color(g_tlbl_games_hdr, lv_color_hex(0xF472B6), 0);
-    lv_obj_align(g_tlbl_games_hdr, LV_ALIGN_TOP_MID, 0, 18);
+    lv_obj_align(g_tlbl_games_hdr, LV_ALIGN_TOP_MID, 0, 16);
     for (int i = 0; i < 4; i++) {
         g_tbtn_games[i] = lv_btn_create(g_tscr_games);
         lv_obj_set_size(g_tbtn_games[i], 158, 28);
-        lv_obj_align(g_tbtn_games[i], LV_ALIGN_TOP_MID, 0, 44 + i * 34);
+        lv_obj_align(g_tbtn_games[i], LV_ALIGN_TOP_MID, 0, 42 + i * 34);
         lv_obj_set_style_bg_color(g_tbtn_games[i], lv_color_hex(0x16213E), 0);
         lv_obj_set_style_border_width(g_tbtn_games[i], 2, 0);
         lv_obj_set_style_radius(g_tbtn_games[i], 14, 0);
+        lv_obj_add_flag(g_tbtn_games[i], LV_OBJ_FLAG_GESTURE_BUBBLE);
         lv_obj_add_event_cb(g_tbtn_games[i], tony_game_pick_cb, LV_EVENT_SHORT_CLICKED, (void *)(size_t)i);
         g_tlbl_games[i] = lv_label_create(g_tbtn_games[i]);
         lv_obj_center(g_tlbl_games[i]);
     }
-    lv_obj_t *mb = tony_mk_pill(g_tscr_games, 184, 128, 28, 0x334155, "More games >", tony_game_more_cb, NULL);
+    tony_mk_tile(g_tscr_games, -40, 182, 72, 28, 0x1E293B, 0x475569, "< Back", tony_back_menu_cb, NULL);
+    lv_obj_t *mb = tony_mk_tile(g_tscr_games, 40, 182, 72, 28, 0x1E293B, 0xF472B6, "Next >", tony_game_more_cb, NULL);
     g_tlbl_games_more = lv_obj_get_child(mb, 0);
 
-    /* 5. Game Play screen (16 recycled sprites + score/timer/gameover) */
+    /* 5. Game Play screen (16 recycled sprites + score/aux/exit/gameover) */
     g_tscr_play = lv_obj_create(NULL);
     lv_obj_clear_flag(g_tscr_play, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_flag(g_tscr_play, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(g_tscr_play, tony_play_touch_cb, LV_EVENT_PRESSED, NULL);
+    lv_obj_add_event_cb(g_tscr_play, tony_play_touch_cb, LV_EVENT_PRESSING, NULL);
     for (int i = 0; i < 16; i++) {
         g_tspr[i] = lv_obj_create(g_tscr_play);
         lv_obj_clear_flag(g_tspr[i], LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
@@ -1135,10 +1406,25 @@ static void tony_ui_build(void)
     }
     g_tplay_score = lv_label_create(g_tscr_play);
     lv_obj_set_style_text_color(g_tplay_score, lv_color_white(), 0);
-    lv_obj_align(g_tplay_score, LV_ALIGN_TOP_MID, -28, 16);
+    lv_obj_align(g_tplay_score, LV_ALIGN_TOP_MID, -46, 14);
     g_tplay_aux = lv_label_create(g_tscr_play);
     lv_obj_set_style_text_color(g_tplay_aux, lv_color_hex(0x7DD3FC), 0);
-    lv_obj_align(g_tplay_aux, LV_ALIGN_TOP_MID, 28, 16);
+    lv_obj_align(g_tplay_aux, LV_ALIGN_TOP_MID, 46, 14);
+    {
+        lv_obj_t *xb = lv_btn_create(g_tscr_play);
+        lv_obj_set_size(xb, 26, 26);
+        lv_obj_align(xb, LV_ALIGN_TOP_MID, 0, 8);
+        lv_obj_set_style_radius(xb, LV_RADIUS_CIRCLE, 0);
+        lv_obj_set_style_bg_color(xb, lv_color_hex(0x1E293B), 0);
+        lv_obj_set_style_bg_opa(xb, LV_OPA_80, 0);
+        lv_obj_set_style_border_width(xb, 1, 0);
+        lv_obj_set_style_border_color(xb, lv_color_hex(0x475569), 0);
+        lv_obj_set_style_shadow_width(xb, 0, 0);
+        lv_obj_add_event_cb(xb, tony_game_exit_cb, LV_EVENT_SHORT_CLICKED, NULL);
+        lv_obj_t *xl = lv_label_create(xb);
+        lv_label_set_text(xl, LV_SYMBOL_CLOSE);
+        lv_obj_center(xl);
+    }
     g_tplay_over = lv_label_create(g_tscr_play);
     lv_obj_set_style_text_color(g_tplay_over, lv_color_hex(0xFCA5A5), 0);
     lv_obj_set_style_bg_color(g_tplay_over, lv_color_black(), 0);
@@ -1196,9 +1482,11 @@ static void tony_ui_build(void)
     lv_obj_align(g_volume_label, LV_ALIGN_TOP_MID, 0, 7);
     g_tbar_set_vol = tony_mk_bar(vcard, 30, 82, 5, 0xA78BFA);
 
-    /* OTA & Power action row + Back pill */
-    tony_mk_tile(g_tscr_set, -46, 144, 84, 34, 0x0B2F26, 0x38AE82, LV_SYMBOL_DOWNLOAD " OTA", tony_open_update, NULL);
-    tony_mk_tile(g_tscr_set,  46, 144, 84, 34, 0x3B1219, 0xEF4444, LV_SYMBOL_POWER " Power",  tony_menu_btn_cb, (void *)7);
+    /* BLE, OTA & Power action row + Back pill */
+    g_tbtn_set_ble = tony_mk_tile(g_tscr_set, -64, 144, 58, 34, 0x172554, 0x38BDF8, LV_SYMBOL_BLUETOOTH " On", tony_ble_toggle_cb, NULL);
+    g_tlbl_set_ble_btn = lv_obj_get_child(g_tbtn_set_ble, 0);
+    tony_mk_tile(g_tscr_set,   0, 144, 58, 34, 0x0B2F26, 0x38AE82, LV_SYMBOL_DOWNLOAD " OTA", tony_open_update, NULL);
+    tony_mk_tile(g_tscr_set,  64, 144, 58, 34, 0x3B1219, 0xEF4444, LV_SYMBOL_POWER " Pwr",    tony_menu_btn_cb, (void *)7);
     tony_mk_tile(g_tscr_set,   0, 188, 104, 30, 0x1E293B, 0x475569, LV_SYMBOL_LEFT " Back",   tony_back_menu_cb, NULL);
 
     /* 9. Power screen (Restart + Power Off + Cancel) */
