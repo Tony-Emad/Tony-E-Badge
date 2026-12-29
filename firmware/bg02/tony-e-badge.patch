@@ -186,10 +186,38 @@ index f19256e..a85563f 100644
       * Appearance (0x03C2) + the HID service UUID (0x1812) disguised the badge as a mouse, which
       * made standard BLE central stacks mishandle it: (a) BlueZ tried a classic BR/EDR
 diff --git a/SDK/apps/common/third_party_profile/jieli/rcsp/ble_rcsp_server.c b/SDK/apps/common/third_party_profile/jieli/rcsp/ble_rcsp_server.c
-index 96cef74..962264a 100644
+index 96cef74..2cf8947 100644
 --- a/SDK/apps/common/third_party_profile/jieli/rcsp/ble_rcsp_server.c
 +++ b/SDK/apps/common/third_party_profile/jieli/rcsp/ble_rcsp_server.c
-@@ -615,7 +615,7 @@ void badge_gatt_feed_result(void *rp)
+@@ -85,7 +85,11 @@ static u8 att_ram_buffer[ATT_RAM_BUFSIZE] __attribute__((aligned(4)));
+ 
+ //---------------
+ //---------------
++#ifdef CONFIG_BADGE_BOARD_BG02
++#define ADV_INTERVAL_MIN          (160*1) /* 100ms fast adv for instant SuperBand auto-connect */
++#else
+ #define ADV_INTERVAL_MIN          (160*5) //n*0.625ms
++#endif
+ /* #define ADV_INTERVAL_MIN          (0x30) */
+ 
+ #if (TCFG_BLE_ADV_DYNAMIC_SWITCH && TCFG_UI_ENABLE)
+@@ -109,9 +113,15 @@ static uint8_t connection_update_cnt = 0; //
+  * timeout > IntervalMax*(latency+1)*3. iOS rejects requests that violate this (the old
+  * {25,32,16,600} = 31.25/40ms was NOT a multiple of 15ms). Units: interval x1.25ms, timeout x10ms. */
+ static const struct conn_update_param_t connection_param_table[] = {
++#ifdef CONFIG_BADGE_BOARD_BG02
++    {12, 24, 0,  600},  /* 15-30ms, latency 0, 6s -- fast SuperBand auto-connect & transfers */
++    {12, 12, 4,  600},
++    {24, 40, 0,  600},
++#else
+     {12, 12, 30, 600},  /* 15ms, latency 30, 6s -- case Min==Max==15ms; latency does not delay reports */
+     {12, 24, 0,  600},  /* fallback 15-30ms */
+     {12, 24, 0,  600},
++#endif
+ };
+ 
+ static const struct conn_update_param_t connection_param_table_update[] = {
+@@ -615,7 +625,7 @@ void badge_gatt_feed_result(void *rp)
          return;
      }
  
@@ -198,7 +226,7 @@ index 96cef74..962264a 100644
      /* Service header when a new service begins. */
      if (r->service_index != g_badge_gatt_last_svc) {
          g_badge_gatt_last_svc = r->service_index;
-@@ -812,6 +812,12 @@ static void cbk_packet_handler(uint8_t packet_type, uint16_t channel, uint8_t *p
+@@ -812,6 +822,12 @@ static void cbk_packet_handler(uint8_t packet_type, uint16_t channel, uint8_t *p
              {
                  extern void ble_hid_report_ccc_set(u16 ccc_value);
                  ble_hid_report_ccc_set(0);
@@ -211,7 +239,7 @@ index 96cef74..962264a 100644
              }
  #endif
              hci_con_handle_t dis_con_handle = little_endian_read_16(packet, 3);
-@@ -1560,6 +1566,30 @@ void bt_rcsp_custom_att_write_callback(void *hdl, hci_con_handle_t connection_ha
+@@ -1560,6 +1576,30 @@ void bt_rcsp_custom_att_write_callback(void *hdl, hci_con_handle_t connection_ha
          break;
      }
  #endif
@@ -242,7 +270,7 @@ index 96cef74..962264a 100644
      /* Qix OTA service (C2E6FD00): value handle FD02 = 0x001b. Route the writes to the
       * Qix frame parser; the CCC writes (FD01/FD03) are accepted by the att layer. */
      if (att_handle == 0x001b) {
-@@ -1621,6 +1651,23 @@ uint16_t bt_rcsp_custom_att_read_callback(void *hdl, hci_con_handle_t connection
+@@ -1621,6 +1661,23 @@ uint16_t bt_rcsp_custom_att_read_callback(void *hdl, hci_con_handle_t connection
          }
          return 0;
      }
@@ -528,7 +556,7 @@ index 28f0935..8b45fd1 100644
  /*GIF decoder library*/
  #define LV_USE_GIF 0
 diff --git a/SDK/apps/common/ui/lvgl_v8/lvgl_main.c b/SDK/apps/common/ui/lvgl_v8/lvgl_main.c
-index 2b1521c..77f6b20 100644
+index 2b1521c..357b047 100644
 --- a/SDK/apps/common/ui/lvgl_v8/lvgl_main.c
 +++ b/SDK/apps/common/ui/lvgl_v8/lvgl_main.c
 @@ -46,6 +46,7 @@ static u16 lvgl_timeout_id = 0;
@@ -945,8 +973,8 @@ index 2b1521c..77f6b20 100644
              if (g_badge_locked) {
 -                /* Suspended (black): any key press wakes to the lock image. */
 -                if (g_badge_adkey_kv != NO_KEY) {
-+                /* Suspended (black): any key press OR incoming always-on OTA wakes the screen. */
-+                if (g_badge_adkey_kv != NO_KEY || g_badge_update_active) {
++                /* Suspended (black): any key press, incoming OTA, or Find wakes the screen. */
++                if (g_badge_adkey_kv != NO_KEY || g_badge_update_active || g_tony_find_active) {
                      badge_lock_wake();
                      while (g_badge_adkey_kv != NO_KEY) { os_time_dly(2); }  /* wait for release */
                  }
@@ -977,7 +1005,7 @@ index 2b1521c..77f6b20 100644
              /* Not suspended: edge-detect the two hardware buttons for lock control.
               *   - Lock image: Button 1 (back) = suspend; Button 2 (other) = unlock -> menu.
               *   - Menu:       Button 1 (back) = lock (shows the image, the display stays on). */
-@@ -2871,22 +3074,35 @@ static void lvgl_main_task(void *priv)
+@@ -2871,22 +3074,38 @@ static void lvgl_main_task(void *priv)
                  u8 ev = g_badge_btn_ev;
                  if (ev) {
                      g_badge_btn_ev = 0;
@@ -1013,8 +1041,11 @@ index 2b1521c..77f6b20 100644
 +                            tony_touch_unlock();
 +                        }
 +                    } else if (ev == 2) {
-+                        /* Second physical button: Home (Gallery) from anywhere, or show lock hint if locked */
-+                        if (g_tony_touch_locked) {
++                        /* Second physical button: Home (Gallery) from anywhere (stops Find; shows lock hint if locked) */
++                        if (g_tony_find_active || g_tpage == TONY_PAGE_FIND) {
++                            g_tony_find_active = 0;
++                            tony_show_page(TONY_PAGE_GALLERY);
++                        } else if (g_tony_touch_locked) {
 +                            tony_lock_show_hint();
 +                        } else {
 +                            tony_show_page(TONY_PAGE_GALLERY);
@@ -1029,7 +1060,7 @@ index 2b1521c..77f6b20 100644
                          }
                      }
                  }
-@@ -2948,6 +3164,7 @@ static void lvgl_main_task(void *priv)
+@@ -2948,6 +3167,7 @@ static void lvgl_main_task(void *priv)
                  if (g_badge_update_active != upd_shown) {
                      upd_shown = g_badge_update_active;
                      if (g_badge_update_active) {
@@ -1037,7 +1068,7 @@ index 2b1521c..77f6b20 100644
                          lv_obj_set_style_bg_color(g_update_scr, lv_color_hex(0x006000), 0);
                          lv_label_set_text(g_update_lbl, "UPDATING...\ndo not power off");
                          lv_group_remove_all_objs(g_kp_group); g_kp_single = 0;   /* lock: ignore Back */
-@@ -3020,13 +3237,14 @@ static void lvgl_main_task(void *priv)
+@@ -3020,13 +3240,14 @@ static void lvgl_main_task(void *priv)
                  u8 local_count;
                  OS_SR_ALLOC();
                  OS_ENTER_CRITICAL();
@@ -1055,7 +1086,7 @@ index 2b1521c..77f6b20 100644
                              local_devs[i].type == SCANNER_TYPE_BR ? "[BR]" : "[BLE]",
                              local_devs[i].name,
                              local_devs[i].address[0], local_devs[i].address[1],
-@@ -3041,7 +3259,17 @@ static void lvgl_main_task(void *priv)
+@@ -3041,7 +3262,17 @@ static void lvgl_main_task(void *priv)
                  }
              }
  
@@ -1371,6 +1402,19 @@ index e1735d7..75ca45c 100644
      lv_draw_mask_remove_id(mask_rout_id);
      lv_mem_buf_release(blend_dsc.mask_buf);
  
+diff --git a/SDK/apps/common/ui/lvgl_v8/src/extra/libs/sjpg/tjpgd.c b/SDK/apps/common/ui/lvgl_v8/src/extra/libs/sjpg/tjpgd.c
+index 414db8a..ba06c22 100644
+--- a/SDK/apps/common/ui/lvgl_v8/src/extra/libs/sjpg/tjpgd.c
++++ b/SDK/apps/common/ui/lvgl_v8/src/extra/libs/sjpg/tjpgd.c
+@@ -855,7 +855,7 @@ static JRESULT mcu_load(
+ 
+             if (JD_FORMAT != 2 || !cmp) {	/* C components may not be processed if in grayscale output */
+                 if (z == 1 || (JD_USE_SCALE && jd->scale == 3)) {	/* If no AC element or scale ratio is 1/8, IDCT can be ommited and the block is filled with DC value */
+-                    d = (jd_yuv_t)((*tmp / 256) + 128);
++                    d = BYTECLIP((*tmp / 256) + 128);
+                     if (JD_FASTDECODE >= 1) {
+                         for (i = 0; i < 64; bp[i++] = d) ;
+                     } else {
 diff --git a/SDK/apps/common/ui/lvgl_v8/src/extra/libs/sjpg/tjpgdcnf.h b/SDK/apps/common/ui/lvgl_v8/src/extra/libs/sjpg/tjpgdcnf.h
 index 6d425e6..cd107db 100644
 --- a/SDK/apps/common/ui/lvgl_v8/src/extra/libs/sjpg/tjpgdcnf.h

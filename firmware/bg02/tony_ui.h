@@ -49,6 +49,8 @@ static u32 g_tavi_cursor  = 12;
 static u32 g_tslide_ms    = 0;
 static u32 g_tpage_enter_ms = 0;
 static u32 g_tgal_swipe_ms  = 0;
+static u32 g_tfind_start_ms = 0;
+static u32 g_tfind_beep_ms  = 0;
 static u8  g_tmedia_need_draw = 1;
 
 static int tony_page_ready(void)
@@ -1253,10 +1255,16 @@ static void tony_show_page_raw(tony_page_t p, u8 push_hist)
         lv_scr_load(g_tscr_pwr);
     } else if (p == TONY_PAGE_FIND) {
         lv_scr_load(g_tscr_find);
-        if (g_tony_find_active && app_audio_get_volume(APP_AUDIO_STATE_WTONE) > 0 &&
-            !app_audio_get_mute_state(APP_AUDIO_STATE_WTONE)) {
-            badge_volume_preview();
+        g_tfind_start_ms = timer_get_ms();
+        g_tfind_beep_ms = 0;
+        /* Ensure Find alert is always audible even if volume defaulted to 0 */
+        int max = volume_ioc_get_max_level("Vol_SysTone");
+        if (max > 0 && app_audio_get_volume(APP_AUDIO_STATE_WTONE) <= 0) {
+            app_audio_set_volume(APP_AUDIO_STATE_WTONE, (max * 6 + 5) / 10, 1);
+            app_audio_set_mute_state(APP_AUDIO_STATE_WTONE, 0);
         }
+        badge_volume_preview();
+        g_tfind_beep_ms = timer_get_ms();
     }
 }
 
@@ -1410,6 +1418,12 @@ static void tony_set_br_step_cb(lv_event_t *e)
     }
     tony_brightness_refresh();
 }
+static void tony_find_stop_cb(lv_event_t *e)
+{
+    (void)e;
+    g_tony_find_active = 0;
+    tony_show_page(TONY_PAGE_GALLERY);
+}
 static void tony_pwr_restart_cb(lv_event_t *e) { if (e && !tony_page_ready()) { return; } ble_off(); cpu_reset(); }
 static void tony_pwr_off_cb(lv_event_t *e)     { if (e && !tony_page_ready()) { return; } bg02_request_power_off(); }
 static void tony_back_menu_cb(lv_event_t *e)   { if (e && !tony_page_ready()) { return; } tony_go_back(); }
@@ -1453,12 +1467,22 @@ static void tony_ui_timer_cb(lv_timer_t *t)
         }
     }
 
-    /* Handle SuperBand Find equipment */
+    /* Handle SuperBand Find equipment (5s auto-dismiss + repeating beep) */
     if (g_tony_find_active && g_tpage != TONY_PAGE_FIND) {
         tony_show_page(TONY_PAGE_FIND);
         return;
-    } else if (!g_tony_find_active && g_tpage == TONY_PAGE_FIND) {
-        tony_show_page(TONY_PAGE_GALLERY);
+    }
+    if (g_tpage == TONY_PAGE_FIND) {
+        u32 now = timer_get_ms();
+        if (!g_tony_find_active || (u32)(now - g_tfind_start_ms) >= 5000UL) {
+            g_tony_find_active = 0;
+            tony_show_page(TONY_PAGE_GALLERY);
+            return;
+        }
+        if ((u32)(now - g_tfind_beep_ms) >= 650UL) {
+            g_tfind_beep_ms = now;
+            badge_volume_preview();
+        }
         return;
     }
 
@@ -1957,14 +1981,16 @@ static void tony_ui_build(void)
     tony_mk_pill(g_tscr_pwr, 120, 144, 36, 0xEF4444, "Power Off", tony_pwr_off_cb, NULL);
     tony_mk_pill(g_tscr_pwr, 172, 116, 30, 0x334155, "Cancel",    tony_back_menu_cb, NULL);
 
-    /* 10. Find equipment screen */
+    /* 10. Find equipment screen (5s repeating beep; tap or Home to dismiss) */
     g_tscr_find = lv_obj_create(NULL);
     lv_obj_clear_flag(g_tscr_find, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(g_tscr_find, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(g_tscr_find, tony_find_stop_cb, LV_EVENT_SHORT_CLICKED, NULL);
     lv_obj_set_style_bg_color(g_tscr_find, lv_color_hex(0x0C2D48), 0);
     lv_obj_t *fl = lv_label_create(g_tscr_find);
     lv_obj_set_style_text_color(fl, lv_color_white(), 0);
     lv_obj_set_style_text_align(fl, LV_TEXT_ALIGN_CENTER, 0);
-    lv_label_set_text(fl, "Find equipment\n\nTony E-Badge\nBG02");
+    lv_label_set_text(fl, "Finding Badge...\n\nTony E-Badge\nTap or Home");
     lv_obj_center(fl);
 
     lv_obj_add_event_cb(g_tscr_games, tony_back_gesture_cb, LV_EVENT_GESTURE, NULL);
