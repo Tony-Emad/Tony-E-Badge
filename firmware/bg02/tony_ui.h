@@ -149,12 +149,28 @@ static void tony_spr_box(int i, int x, int y, int w, int h, u32 hex, int rad)
 
 static int shown_score, shown_aux;
 
+/* Fast integer square root for 360-degree round-screen games */
+static int tony_isqrt(int v)
+{
+    if (v <= 0) { return 0; }
+    int r = 0, bit = 1 << 14;
+    while (bit > v) { bit >>= 2; }
+    while (bit) {
+        if (v >= r + bit) { v -= r + bit; r = (r >> 1) + bit; }
+        else { r >>= 1; }
+        bit >>= 2;
+    }
+    return r;
+}
+
+static u32 g_tgame_tick_ms = 0;
+
 static void tony_game_start(u8 id)
 {
     shown_score = shown_aux = -1;
     g_tgame_id = id;
     memset(&TG, 0, sizeof(TG));
-    TG.t0 = TG.t_last = timer_get_ms();
+    TG.t0 = TG.t_last = g_tgame_tick_ms = timer_get_ms();
     tony_spr_hide_all();
     lv_obj_add_flag(g_tplay_over, LV_OBJ_FLAG_HIDDEN);
     lv_obj_clear_flag(g_tplay_aux, LV_OBJ_FLAG_HIDDEN);
@@ -162,7 +178,7 @@ static void tony_game_start(u8 id)
     static const u32 bg_cols[12] = {
         0x071447, 0x173085, 0x0C1B33, 0x130F2E,
         0x0B1120, 0x090D1F, 0x102418, 0x060918,
-        0x081026, 0x120A1E, 0x071A12, 0x0B0820
+        0x081026, 0x160B24, 0x061326, 0x0B1520
     };
     lv_obj_set_style_bg_color(g_tscr_play, lv_color_hex(bg_cols[id < 12 ? id : 0]), 0);
 
@@ -210,25 +226,30 @@ static void tony_game_start(u8 id)
         lv_obj_add_flag(g_tplay_aux, LV_OBJ_FLAG_HIDDEN);
     } else if (id == 8) { /* Neon Pong */
         TG.px = TG.tx = 120; TG.py = 120; /* py = AI x */
-        TG.bx = 120; TG.by = 120; TG.bvx = 3; TG.bvy = 3;
+        TG.bx = 120; TG.by = 120; TG.bvx = 2; TG.bvy = 3;
         TG.aux = 3; /* lives */
-    } else if (id == 9) { /* Reflex Tap */
-        TG.started = 0; /* 0=waiting red, 1=GO green, 2=result pause */
-        TG.aux = 0; /* last ms */
-        TG.t_next = TG.t0 + 1400UL + (tony_rand() % 2400UL);
-    } else if (id == 10) { /* Mini Snake */
-        TG.seq_len = 4; TG.vx = 1; TG.vy = 0;
-        for (int i = 0; i < 4; i++) { TG.x[i] = 7 - i; TG.y[i] = 7; }
-        TG.bx = 10; TG.by = 7; /* apple in 15x15 grid */
-        TG.t_next = TG.t0 + 180;
-        lv_obj_add_flag(g_tplay_aux, LV_OBJ_FLAG_HIDDEN);
-    } else { /* 11: Orbit Dash */
-        TG.px = 0;   /* player angle 0..31 */
-        TG.py = 1;   /* 1=outer ring (r=78), 0=inner ring (r=48) */
-        TG.x[0] = 16; TG.f[0] = 1; /* obstacle 0 angle + ring */
-        TG.x[1] = 24; TG.f[1] = 0; /* obstacle 1 angle + ring */
-        TG.bx = 8;    TG.by = 0;   /* coin angle + ring */
-        TG.t_next = TG.t0 + 75;
+    } else if (id == 9) { /* Target Rush */
+        int a = (int)(tony_rand() & 31);
+        int r = 16 + (int)(tony_rand() % 44);
+        TG.bx = 120 + (g_tcos32[a] * r) / 100;
+        TG.by = 120 + (g_tcos32[(a + 24) & 31] * r) / 100;
+        TG.px = 34; /* current target radius */
+        TG.aux = 3; /* lives */
+    } else if (id == 10) { /* Core Shield (360-degree round defense) */
+        TG.px = 120; TG.py = 84; /* shield orb at top (r=36) */
+        TG.aux = 3; /* lives */
+        for (int i = 0; i < 3; i++) {
+            int a = (i * 11 + (int)(tony_rand() & 7)) & 31;
+            int r = 104 + i * 28;
+            TG.x[i] = (120 + (g_tcos32[a] * r) / 100) * 16;
+            TG.y[i] = (120 + (g_tcos32[(a + 24) & 31] * r) / 100) * 16;
+            TG.v[i] = -g_tcos32[a];                /* inward dx * 100 */
+            TG.f[i] = -g_tcos32[(a + 24) & 31];    /* inward dy * 100 */
+        }
+    } else { /* 11: Jump Run (Endless Runner with Double-Jump) */
+        TG.py = 148; TG.vy = 0; TG.step = 0; /* step = jumps used (0..2) */
+        TG.x[0] = 228; TG.f[0] = 0; /* 0=ground cactus, 1=flying drone */
+        TG.x[1] = 350; TG.f[1] = 0;
         lv_obj_add_flag(g_tplay_aux, LV_OBJ_FLAG_HIDDEN);
     }
     tony_show_page(TONY_PAGE_PLAY);
@@ -244,6 +265,9 @@ static void tony_game_tick(void)
         lv_obj_clear_flag(g_tplay_over, LV_OBJ_FLAG_HIDDEN);
         return;
     }
+    /* Lock all games to a consistent ~33 FPS physics step regardless of 60 Hz UI timer */
+    if (now - g_tgame_tick_ms < 30UL) { return; }
+    g_tgame_tick_ms = now;
     static const u32 bcols[6] = {0xFF4D6D, 0x38BDF8, 0xFACC15, 0x4ADE80, 0xE879F9, 0xFB923C};
 
     if (g_tgame_id == 0) { /* Balloon Pop */
@@ -393,115 +417,126 @@ static void tony_game_tick(void)
             if (dx * dx + dy * dy < 225) { TG.over = 1; return; }
             tony_spr_box(1 + i, TG.x[i] - 7, TG.y[i] - 7, 14, 14, 0xF97316, LV_RADIUS_CIRCLE);
         }
-    } else if (g_tgame_id == 8) { /* Neon Pong */
+    } else if (g_tgame_id == 8) { /* Neon Pong (tuned for round screen) */
         TG.px += (TG.tx - TG.px) / 2;
-        /* AI tracks ball with capped speed */
-        if (TG.py < TG.bx - 4) { TG.py += 3; }
-        else if (TG.py > TG.bx + 4) { TG.py -= 3; }
-        if (TG.py < 52) { TG.py = 52; }
-        if (TG.py > 188) { TG.py = 188; }
+        if (TG.px < 66) { TG.px = 66; }
+        if (TG.px > 174) { TG.px = 174; }
+        /* Fair AI speed so rallies are fun and winnable */
+        if (TG.py < TG.bx - 6) { TG.py += 2; }
+        else if (TG.py > TG.bx + 6) { TG.py -= 2; }
+        if (TG.py < 66) { TG.py = 66; }
+        if (TG.py > 174) { TG.py = 174; }
         TG.bx += TG.bvx; TG.by += TG.bvy;
-        if (TG.bx < 24) { TG.bx = 24; TG.bvx = -TG.bvx; }
-        if (TG.bx > 216) { TG.bx = 216; TG.bvx = -TG.bvx; }
+        if (TG.bx < 44) { TG.bx = 44; TG.bvx = TG.bvx < 0 ? -TG.bvx : TG.bvx; }
+        if (TG.bx > 196) { TG.bx = 196; TG.bvx = TG.bvx > 0 ? -TG.bvx : TG.bvx; }
         /* Bottom player paddle */
-        if (TG.by >= 180 && TG.by <= 194 && TG.bx >= TG.px - 30 && TG.bx <= TG.px + 30 && TG.bvy > 0) {
-            TG.bvy = -(TG.bvy < 6 ? TG.bvy + 1 : 6);
-            TG.bvx = (TG.bx - TG.px) / 6;
-            if (TG.bvx == 0) { TG.bvx = 2; }
+        if (TG.by >= 174 && TG.by <= 190 && TG.bx >= TG.px - 30 && TG.bx <= TG.px + 30 && TG.bvy > 0) {
+            TG.bvy = -(TG.score > 10 ? 4 : 3);
+            TG.bvx = (TG.bx - TG.px) / 7;
+            if (TG.bvx == 0) { TG.bvx = (tony_rand() & 1) ? 2 : -2; }
             TG.score++;
         }
         /* Top AI paddle */
-        if (TG.by <= 60 && TG.by >= 46 && TG.bx >= TG.py - 28 && TG.bx <= TG.py + 28 && TG.bvy < 0) {
-            TG.bvy = -TG.bvy;
+        if (TG.by <= 66 && TG.by >= 50 && TG.bx >= TG.py - 26 && TG.bx <= TG.py + 26 && TG.bvy < 0) {
+            TG.bvy = (TG.score > 10 ? 4 : 3);
         }
-        if (TG.by < 26) {
-            TG.score += 3;
-            TG.bx = 120; TG.by = 120; TG.bvx = (tony_rand() & 1) ? 3 : -3; TG.bvy = 3;
-        } else if (TG.by > 224) {
+        if (TG.by < 38) {
+            TG.score += 5;
+            TG.bx = 120; TG.by = 120; TG.bvx = (tony_rand() & 1) ? 2 : -2; TG.bvy = 3;
+        } else if (TG.by > 206) {
             if (--TG.aux <= 0) { TG.over = 1; return; }
-            TG.bx = 120; TG.by = 120; TG.bvx = (tony_rand() & 1) ? 3 : -3; TG.bvy = -3;
+            TG.bx = 120; TG.by = 120; TG.bvx = (tony_rand() & 1) ? 2 : -2; TG.bvy = -3;
         }
-        tony_spr_box(0, TG.px - 26, 186, 52, 10, 0x38BDF8, 5);
-        tony_spr_box(1, TG.py - 24, 48,  48, 10, 0xF43F5E, 5);
+        /* Center dashed court line + paddles + glowing ball */
+        tony_spr_box(3, 74,  119, 14, 2, 0x334155, 1);
+        tony_spr_box(4, 113, 119, 14, 2, 0x334155, 1);
+        tony_spr_box(5, 152, 119, 14, 2, 0x334155, 1);
+        tony_spr_box(0, TG.px - 26, 180, 52, 10, 0x38BDF8, 5);
+        tony_spr_box(1, TG.py - 22, 52,  44, 10, 0xF43F5E, 5);
         tony_spr_box(2, TG.bx - 6,  TG.by - 6, 12, 12, 0xFACC15, LV_RADIUS_CIRCLE);
-    } else if (g_tgame_id == 9) { /* Reflex Tap */
-        if (TG.started == 0 && now >= TG.t_next) {
-            TG.started = 1;
-            TG.t_last = now;
-        } else if (TG.started == 2 && now >= TG.t_next) {
-            TG.started = 0;
-            TG.t_next = now + 1300UL + (tony_rand() % 2300UL);
+    } else if (g_tgame_id == 9) { /* Target Rush (shrinking neon bullseye) */
+        TG.step++;
+        int rate = (TG.score >= 25) ? 1 : 2; /* shrink every 2 ticks, then every 1 tick */
+        if ((TG.step % rate) == 0) { TG.px--; }
+        if (TG.px <= 6) {
+            if (--TG.aux <= 0) { TG.over = 1; return; }
+            int a = (int)(tony_rand() & 31);
+            int r = 16 + (int)(tony_rand() % 44);
+            TG.bx = 120 + (g_tcos32[a] * r) / 100;
+            TG.by = 120 + (g_tcos32[(a + 24) & 31] * r) / 100;
+            TG.px = 34;
         }
-        u32 col = (TG.started == 1) ? 0x22C55E : (TG.started == 2 ? 0x38BDF8 : 0xEF4444);
-        tony_spr_box(0, 65, 65, 110, 110, col, LV_RADIUS_CIRCLE);
-    } else if (g_tgame_id == 10) { /* Mini Snake */
-        if (now >= TG.t_next) {
-            TG.t_next = now + (TG.score > 6 ? 140 : 185);
-            int nx = TG.x[0] + TG.vx, ny = TG.y[0] + TG.vy;
-            if (nx < 1 || nx > 13 || ny < 2 || ny > 13) { TG.over = 1; return; }
-            for (int i = 0; i < TG.seq_len; i++) {
-                if (TG.x[i] == nx && TG.y[i] == ny) { TG.over = 1; return; }
-            }
-            int ate = (nx == TG.bx && ny == TG.by);
-            if (ate) {
+        int r0 = TG.px;
+        int r1 = (r0 * 55) / 100;
+        int r2 = (r0 * 25) / 100;
+        if (r1 < 4) { r1 = 4; }
+        if (r2 < 2) { r2 = 2; }
+        tony_spr_box(0, TG.bx - r0, TG.by - r0, r0 * 2, r0 * 2, 0xF43F5E, LV_RADIUS_CIRCLE);
+        tony_spr_box(1, TG.bx - r1, TG.by - r1, r1 * 2, r1 * 2, 0xFACC15, LV_RADIUS_CIRCLE);
+        tony_spr_box(2, TG.bx - r2, TG.by - r2, r2 * 2, r2 * 2, 0xFFFFFF, LV_RADIUS_CIRCLE);
+    } else if (g_tgame_id == 10) { /* Core Shield (360-degree round meteor defense) */
+        int spd = 30 + (TG.score > 20 ? 12 : (TG.score / 2)); /* fixed-point inward step */
+        for (int i = 0; i < 3; i++) {
+            TG.x[i] += (TG.v[i] * spd) / 100;
+            TG.y[i] += (TG.f[i] * spd) / 100;
+            int mx = TG.x[i] >> 4, my = TG.y[i] >> 4;
+            int sdx = mx - TG.px, sdy = my - TG.py;
+            int cdx = mx - 120,   cdy = my - 120;
+            int respawn = 0;
+            if (sdx * sdx + sdy * sdy <= 484) { /* blocked by shield! */
                 TG.score++;
-                if (TG.seq_len < 12) { TG.seq_len++; }
-                TG.bx = 2 + (int)(tony_rand() % 11);
-                TG.by = 3 + (int)(tony_rand() % 10);
+                respawn = 1;
+            } else if (cdx * cdx + cdy * cdy <= 324) { /* hit center core! */
+                if (--TG.aux <= 0) { TG.over = 1; return; }
+                respawn = 1;
             }
-            for (int i = TG.seq_len - 1; i > 0; i--) {
-                TG.x[i] = TG.x[i - 1];
-                TG.y[i] = TG.y[i - 1];
+            if (respawn) {
+                int a = (int)(tony_rand() & 31);
+                int r = 104 + (int)(tony_rand() % 18);
+                TG.x[i] = (120 + (g_tcos32[a] * r) / 100) * 16;
+                TG.y[i] = (120 + (g_tcos32[(a + 24) & 31] * r) / 100) * 16;
+                TG.v[i] = -g_tcos32[a];
+                TG.f[i] = -g_tcos32[(a + 24) & 31];
+                mx = TG.x[i] >> 4; my = TG.y[i] >> 4;
             }
-            TG.x[0] = nx; TG.y[0] = ny;
+            tony_spr_box(2 + i, mx - 7, my - 7, 14, 14, 0xEF4444, LV_RADIUS_CIRCLE);
         }
-        for (int i = 0; i < 12; i++) {
-            if (i < TG.seq_len) {
-                tony_spr_box(i, 15 + TG.x[i] * 14, 15 + TG.y[i] * 14, 12, 12, i == 0 ? 0x4ADE80 : 0x16A34A, 4);
-            } else {
-                lv_obj_add_flag(g_tspr[i], LV_OBJ_FLAG_HIDDEN);
-            }
+        tony_spr_box(0, 108, 108, 24, 24, 0x38BDF8, LV_RADIUS_CIRCLE);
+        tony_spr_box(1, TG.px - 11, TG.py - 11, 22, 22, 0x4ADE80, LV_RADIUS_CIRCLE);
+    } else { /* 11: Jump Run (Dino-style endless runner with double-jump) */
+        TG.vy += 1;
+        TG.py += TG.vy;
+        if (TG.py >= 148) {
+            TG.py = 148;
+            TG.vy = 0;
+            TG.step = 0; /* landed: reset double-jump */
         }
-        tony_spr_box(12, 15 + TG.bx * 14, 15 + TG.by * 14, 12, 12, 0xEF4444, LV_RADIUS_CIRCLE);
-    } else { /* 11: Orbit Dash */
-        if (now >= TG.t_next) {
-            TG.t_next = now + 70;
-            TG.px = (TG.px + 1) & 31;
-            /* Move obstacles slowly counter-clockwise */
-            if ((TG.px & 1) == 0) {
-                TG.x[0] = (TG.x[0] - 1) & 31;
-                TG.x[1] = (TG.x[1] - 1) & 31;
-            }
-            /* Check coin pickup */
-            if (TG.px == TG.bx && TG.py == TG.by) {
-                TG.score += 5;
-                TG.bx = (TG.px + 10 + (int)(tony_rand() % 12)) & 31;
-                TG.by = (int)(tony_rand() & 1);
-            }
-            /* Check obstacle collision */
-            for (int i = 0; i < 2; i++) {
-                int d = (TG.px - TG.x[i]) & 31;
-                if ((d == 0 || d == 1 || d == 31) && TG.py == TG.f[i]) {
-                    TG.over = 1; return;
-                }
-            }
-        }
-        /* Draw center hub + player + 2 obstacles + coin */
-        tony_spr_box(0, 108, 108, 24, 24, 0x1E293B, LV_RADIUS_CIRCLE);
-        int pr = TG.py ? 78 : 48;
-        int px = 120 + (g_tcos32[TG.px] * pr) / 100;
-        int py = 120 + (g_tcos32[(TG.px + 24) & 31] * pr) / 100;
-        tony_spr_box(1, px - 9, py - 9, 18, 18, 0x38BDF8, LV_RADIUS_CIRCLE);
+        int spd = (TG.score >= 15) ? 6 : ((TG.score >= 6) ? 5 : 4);
         for (int i = 0; i < 2; i++) {
-            int r = TG.f[i] ? 78 : 48;
-            int ox = 120 + (g_tcos32[TG.x[i]] * r) / 100;
-            int oy = 120 + (g_tcos32[(TG.x[i] + 24) & 31] * r) / 100;
-            tony_spr_box(2 + i, ox - 8, oy - 8, 16, 16, 0xEF4444, LV_RADIUS_CIRCLE);
+            TG.x[i] -= spd;
+            if (TG.x[i] < 12) {
+                int other = TG.x[i ^ 1];
+                int nx = 228 + (int)(tony_rand() % 64);
+                if (nx < other + 108) { nx = other + 108; }
+                TG.x[i] = nx;
+                TG.f[i] = (TG.score >= 4 && (tony_rand() % 3 == 0)) ? 1 : 0;
+                TG.score++;
+            }
+            int oy = TG.f[i] ? 114 : 144;
+            int oh = TG.f[i] ? 14  : 22;
+            if (TG.x[i] < 80 && TG.x[i] + 14 > 64 &&
+                TG.py + 18 > oy && TG.py < oy + oh) {
+                TG.over = 1; return;
+            }
+            if (TG.x[i] >= 18 && TG.x[i] <= 216) {
+                tony_spr_box(2 + i, TG.x[i], oy, 14, oh, TG.f[i] ? 0xFACC15 : 0xEF4444, 4);
+            } else {
+                lv_obj_add_flag(g_tspr[2 + i], LV_OBJ_FLAG_HIDDEN);
+            }
         }
-        int cr = TG.by ? 78 : 48;
-        int cx = 120 + (g_tcos32[TG.bx] * cr) / 100;
-        int cy = 120 + (g_tcos32[(TG.bx + 24) & 31] * cr) / 100;
-        tony_spr_box(4, cx - 7, cy - 7, 14, 14, 0xFACC15, LV_RADIUS_CIRCLE);
+        /* Ground line + runner */
+        tony_spr_box(0, 26, 166, 188, 4, 0x475569, 2);
+        tony_spr_box(1, 64, TG.py, 18, 18, 0x4ADE80, 5);
     }
 
     if (shown_score != TG.score) {
@@ -512,11 +547,8 @@ static void tony_game_tick(void)
     shown_aux = TG.aux;
     if (g_tgame_id == 0 || g_tgame_id == 6) {
         lv_label_set_text_fmt(g_tplay_aux, "%ds", TG.aux);
-    } else if (g_tgame_id == 3 || g_tgame_id == 8) {
+    } else if (g_tgame_id == 3 || g_tgame_id == 8 || g_tgame_id == 9 || g_tgame_id == 10) {
         lv_label_set_text_fmt(g_tplay_aux, "HP %d", TG.aux);
-    } else if (g_tgame_id == 9) {
-        if (TG.aux > 0) { lv_label_set_text_fmt(g_tplay_aux, "%dms", TG.aux); }
-        else { lv_label_set_text(g_tplay_aux, "WAIT"); }
     }
 }
 
@@ -528,7 +560,7 @@ static void tony_play_touch_cb(lv_event_t *e)
     lv_indev_get_point(in, &pt);
     lv_event_code_t code = lv_event_get_code(e);
 
-    /* Continuous drag support for paddle & ship games */
+    /* Continuous drag support for paddle, ship, and 360-degree shield games */
     if (code == LV_EVENT_PRESSING) {
         if (TG.over) { return; }
         if (g_tgame_id == 3 || g_tgame_id == 5 || g_tgame_id == 8) {
@@ -536,6 +568,13 @@ static void tony_play_touch_cb(lv_event_t *e)
         } else if (g_tgame_id == 7) {
             TG.tx = pt.x < 44 ? 44 : (pt.x > 196 ? 196 : pt.x);
             TG.ty = pt.y < 44 ? 44 : (pt.y > 196 ? 196 : pt.y);
+        } else if (g_tgame_id == 10) {
+            int dx = pt.x - 120, dy = pt.y - 120;
+            int d = tony_isqrt(dx * dx + dy * dy);
+            if (d >= 4) {
+                TG.px = 120 + (dx * 36) / d;
+                TG.py = 120 + (dy * 36) / d;
+            }
         }
         return;
     }
@@ -579,25 +618,29 @@ static void tony_play_touch_cb(lv_event_t *e)
     } else if (g_tgame_id == 7) {
         TG.tx = pt.x < 44 ? 44 : (pt.x > 196 ? 196 : pt.x);
         TG.ty = pt.y < 44 ? 44 : (pt.y > 196 ? 196 : pt.y);
-    } else if (g_tgame_id == 9) {
-        if (TG.started == 1) {
-            int ms = (int)(timer_get_ms() - TG.t_last);
-            TG.aux = ms;
-            TG.score += (ms < 300) ? 3 : ((ms < 500) ? 2 : 1);
-            TG.started = 2;
-            TG.t_next = timer_get_ms() + 900;
-        } else if (TG.started == 0) {
-            TG.over = 1; /* tapped too early! */
+    } else if (g_tgame_id == 9) { /* Target Rush tap */
+        int dx = pt.x - TG.bx, dy = pt.y - TG.by;
+        int hit_r = TG.px + 14;
+        if (dx * dx + dy * dy <= hit_r * hit_r) {
+            TG.score += (TG.px >= 24) ? 3 : ((TG.px >= 15) ? 2 : 1);
+            int a = (int)(tony_rand() & 31);
+            int r = 16 + (int)(tony_rand() % 44);
+            TG.bx = 120 + (g_tcos32[a] * r) / 100;
+            TG.by = 120 + (g_tcos32[(a + 24) & 31] * r) / 100;
+            TG.px = 34;
         }
-    } else if (g_tgame_id == 10) {
+    } else if (g_tgame_id == 10) { /* Core Shield tap/aim */
         int dx = pt.x - 120, dy = pt.y - 120;
-        if ((dx < 0 ? -dx : dx) > (dy < 0 ? -dy : dy)) {
-            if (TG.vx == 0) { TG.vx = dx > 0 ? 1 : -1; TG.vy = 0; }
-        } else {
-            if (TG.vy == 0) { TG.vy = dy > 0 ? 1 : -1; TG.vx = 0; }
+        int d = tony_isqrt(dx * dx + dy * dy);
+        if (d >= 4) {
+            TG.px = 120 + (dx * 36) / d;
+            TG.py = 120 + (dy * 36) / d;
         }
-    } else if (g_tgame_id == 11) {
-        TG.py ^= 1; /* toggle inner/outer orbit */
+    } else if (g_tgame_id == 11) { /* Jump Run: jump + double-jump */
+        if (TG.step < 2) {
+            TG.vy = -9;
+            TG.step++;
+        }
     }
 }
 
@@ -607,12 +650,12 @@ static void tony_refresh_games_list(void)
     static const char *const gnames[12] = {
         "Balloon Pop", "Tower Stack", "Flappy Dot", "Catch Stars",
         "Color Ring",  "Brick Breaker", "Whack-a-Mole", "Space Dodge",
-        "Neon Pong",   "Reflex Tap",  "Mini Snake", "Orbit Dash"
+        "Neon Pong",   "Target Rush", "Core Shield", "Jump Run"
     };
     static const u32 gcols[12] = {
         0x38BDF8, 0xF59E0B, 0x22C55E, 0xA855F7,
         0xEC4899, 0xF97316, 0x84CC16, 0x06B6D4,
-        0xF43F5E, 0x22C55E, 0x4ADE80, 0x818CF8
+        0xF43F5E, 0xFACC15, 0x38BDF8, 0x4ADE80
     };
     lv_label_set_text_fmt(g_tlbl_games_hdr, "Games  %d/3", g_tgames_page + 1);
     for (int i = 0; i < 4; i++) {

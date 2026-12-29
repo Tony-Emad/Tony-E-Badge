@@ -24,7 +24,7 @@ Tony E-Badge is an independent, MIT-licensed custom firmware project for the BG0
 | Round touchscreen UI | Full-screen photo/video gallery with ping-pong DMA & zero-tear transitions, frosted-glass radial menu with custom Gamepad icon, Control Center pull-down shade, card-based settings and power controls |
 | Control Center & Settings | Live battery bar, live BLE connection indicator (`Linked` / `On` / `Off`), one-tap BLE On/Off toggle to save battery, stepped `-`/`+` brightness and alert volume cards with per-press tone preview |
 | SuperBand compatibility | Photo and video/GIF transfer, time synchronization, Find equipment and media storage telemetry on iOS and Android |
-| Built-in games (12) | Balloon Pop, Tower Stack, Flappy Dot, Catch Stars, Color Ring, Brick Breaker, Whack-a-Mole, Space Dodge, Neon Pong, Reflex Tap, Mini Snake and Orbit Dash — with smooth drag controls and touch exit |
+| Built-in games (12) | Balloon Pop, Tower Stack, Flappy Dot, Catch Stars, Color Ring, Brick Breaker, Whack-a-Mole, Space Dodge, Neon Pong, Target Rush, Core Shield and Jump Run — with smooth drag controls and touch exit |
 | Crash-safe media storage | Up to 6 uploads in 208 KiB (`0x1A6000..0x1DA000`) backed by an 8 KiB A/B atomic rollback directory (`0x1A4000` / `0x1A5000`, `seq` + `CRC32`) with built-in Format / `clear` recovery |
 | Power management | Idle CPU clock release and auto-dimming across all static UI screens, 20 s auto-sleep, instant full-frame wake and manual BLE power toggle |
 | Wireless updates | BLE OTA (`qix rcsp-flash`) for subsequent compatible Tony E-Badge firmware builds |
