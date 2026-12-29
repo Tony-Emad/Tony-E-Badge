@@ -96,75 +96,88 @@ static int tony_flash_write_safe(const void *buf, u32 len, u32 addr)
     return tzflash_write(buf, len, addr);
 }
 
-static void tony_dir_save(void)
+/* The UI and BLE worker share one writer. Never mask interrupts for flash I/O. */
+static volatile u8 media_editing, media_readonly, media_ready;
+static tony_media_dir_t media_next, media_check;
+
+static int tony_dir_commit(void)
 {
-    g_tony_dir.magic = TONY_DIR_MAGIC;
-    if (tony_flash_erase_range(TONY_DIR_ADDR, TONY_SECTOR) == 0) {
-        tony_flash_write_safe(&g_tony_dir, sizeof(g_tony_dir), TONY_DIR_ADDR);
+    if (tony_flash_erase_range(TONY_DIR_ADDR, TONY_SECTOR) < 0 ||
+        tony_flash_write_safe(&media_next, sizeof(media_next), TONY_DIR_ADDR) < 0 ||
+        tzflash_read(&media_check, sizeof(media_check), TONY_DIR_ADDR) < 0 ||
+        memcmp(&media_check, &media_next, sizeof(media_next))) {
+        media_readonly = 1;
+        return -1;
     }
+    g_tony_dir = media_next;
+    return 0;
 }
 
 static void tony_media_init(void)
 {
-    memset(&g_tony_dir, 0, sizeof(g_tony_dir));
-    tzflash_read(&g_tony_dir, sizeof(g_tony_dir), TONY_DIR_ADDR);
-    if (g_tony_dir.magic != TONY_DIR_MAGIC || g_tony_dir.count > TONY_MAX_ITEMS) {
-        memset(&g_tony_dir, 0, sizeof(g_tony_dir));
-        g_tony_dir.magic = TONY_DIR_MAGIC;
-        return;
-    }
-    /* Sanity-check every entry bounds */
-    u32 valid = 0;
-    for (u32 i = 0; i < g_tony_dir.count; i++) {
-        tony_media_item_t *it = &g_tony_dir.items[i];
-        if (it->off >= TONY_DATA_BASE && it->off + it->alloc <= TONY_DATA_END &&
-            it->len >= 16 && it->len <= it->alloc && (it->kind == 1 || it->kind == 2)) {
-            if (valid != i) {
-                g_tony_dir.items[valid] = *it;
+    if (tzflash_read(&media_check, sizeof(media_check), TONY_DIR_ADDR) < 0) { return; }
+    g_tony_dir.magic = TONY_DIR_MAGIC;
+    if (media_check.magic != TONY_DIR_MAGIC) {
+        /* Only an erased directory can be initialized without recovery. */
+        for (unsigned i = 0; i < sizeof(media_check); i++) {
+            if (((u8 *)&media_check)[i] != 0xff) { return; }
+        }
+    } else {
+        if (media_check.count > TONY_MAX_ITEMS) { return; }
+        for (u32 i = 0; i < media_check.count; i++) {
+            const tony_media_item_t *it = &media_check.items[i];
+            if (it->off < TONY_DATA_BASE || it->off >= TONY_DATA_END ||
+                (it->off | it->alloc) % TONY_SECTOR || it->alloc > TONY_DATA_END - it->off ||
+                it->len < 16 || it->len > it->alloc || (it->kind != 1 && it->kind != 2)) { return; }
+            for (u32 j = 0; j < i; j++) {
+                const tony_media_item_t *other = &media_check.items[j];
+                if (it->off < other->off + other->alloc && other->off < it->off + it->alloc) { return; }
             }
-            valid++;
         }
+        g_tony_dir = media_check;
     }
-    g_tony_dir.count = valid;
+    media_ready = 1;
 }
 
-static u32 tony_media_next_addr(void)
+/* Preserve gallery order. Pick the smallest fitting hole, or report the
+ * largest contiguous upload when need == 0. No live file is moved. */
+static u32 tony_media_gap(u32 need)
 {
-    u32 top = TONY_DATA_BASE;
-    for (u32 i = 0; i < g_tony_dir.count; i++) {
-        u32 e = g_tony_dir.items[i].off + g_tony_dir.items[i].alloc;
-        if (e > top && e <= TONY_DATA_END) {
-            top = e;
+    if (!media_ready || media_readonly || g_tony_dir.count >= TONY_MAX_ITEMS) { return 0; }
+    u32 start = TONY_DATA_BASE, best = 0, size = TONY_DATA_END;
+    while (start < TONY_DATA_END) {
+        u32 end = TONY_DATA_END, next = TONY_DATA_END;
+        for (u32 i = 0; i < g_tony_dir.count; i++) {
+            const tony_media_item_t *it = &g_tony_dir.items[i];
+            if (it->off >= start && it->off < end) {
+                end = it->off;
+                next = end + it->alloc;
+            }
         }
+        u32 gap = end - start;
+        if (!need) { if (gap > best) { best = gap; } }
+        else if (gap >= need && gap < size) { best = start; size = gap; }
+        start = next;
     }
-    return (top + TONY_SECTOR - 1UL) & ~(TONY_SECTOR - 1UL);
+    return best;
 }
 
-static u32 tony_media_free_bytes(void)
-{
-    if (g_tony_dir.count >= TONY_MAX_ITEMS) {
-        return 0;
-    }
-    u32 next = tony_media_next_addr();
-    return next < TONY_DATA_END ? (TONY_DATA_END - next) : 0;
-}
+static u32 tony_media_free_bytes(void) { return tony_media_gap(0); }
 
-static void tony_media_delete(u32 idx)
+static int tony_media_delete(u32 idx, int all)
 {
-    if (idx >= g_tony_dir.count) {
-        return;
+    if (!media_ready || media_readonly || g_tony_rx_active || g_tony_media_dirty ||
+        idx >= g_tony_dir.count) { return -1; }
+    media_editing = 1;
+    if (g_tony_rx_active || g_tony_media_dirty) { media_editing = 0; return -1; }
+    media_next = g_tony_dir;
+    for (u32 i = idx; i + 1 < media_next.count; i++) {
+        media_next.items[i] = media_next.items[i + 1];
     }
-    for (u32 i = idx; i + 1 < g_tony_dir.count; i++) {
-        g_tony_dir.items[i] = g_tony_dir.items[i + 1];
-    }
-    g_tony_dir.count--;
-    tony_dir_save();
-}
-
-static void tony_media_clear_all(void)
-{
-    g_tony_dir.count = 0;
-    tony_dir_save();
+    media_next.count = all ? 0 : media_next.count - 1;
+    int result = tony_dir_commit();
+    media_editing = 0;
+    return result;
 }
 
 /* --- FitPro BLE UART Protocol (7E400002 RX / 7E400003 TX) ---------------- */
@@ -291,18 +304,13 @@ static int tf_handle_frame(u32 size)
             return tf_ack(1);
         }
         u32 exp = tf_be(p + 9, 4);
-        if (exp < 16) { return tf_ack(1); }
-        u32 need_alloc = ((exp + TONY_SECTOR - 1UL) & ~(TONY_SECTOR - 1UL));
-        if (g_tony_dir.count >= TONY_MAX_ITEMS || need_alloc > tony_media_free_bytes()) {
-            /* If full, auto-recycle space cleanly so user can always upload new media */
-            if (need_alloc <= (TONY_DATA_END - TONY_DATA_BASE)) {
-                g_tony_dir.count = 0;
-            } else {
-                return tf_ack(5);
-            }
-        }
-        u32 base = tony_media_next_addr();
-        if (base + need_alloc > TONY_DATA_END) { return tf_ack(5); }
+        if (exp < 20) { return tf_ack(1); }
+        if (exp - 4 > TONY_DATA_END - TONY_DATA_BASE) { return tf_ack(5); }
+        g_tony_rx_active = 1;
+        if (media_editing) { return tf_ack(1); }
+        u32 need_alloc = (exp - 4 + TONY_SECTOR - 1UL) & ~(TONY_SECTOR - 1UL);
+        u32 base = tony_media_gap(need_alloc);
+        if (!base) { return tf_ack(5); }
         if (tony_flash_erase_range(base, need_alloc) != 0) { return tf_ack(1); }
         tf_write_base  = base;
         tf_write_alloc = need_alloc;
@@ -346,7 +354,8 @@ static int tf_handle_frame(u32 size)
         u32 skip = (tf_used < 4) ? (4 - tf_used) : 0;
         if (dlen > skip) {
             u32 media_off = (tf_used + skip) - 4;
-            if (tony_flash_write_safe(dp + skip, dlen - skip, tf_write_base + media_off) != 0) {
+            if (media_off > tf_write_alloc || dlen - skip > tf_write_alloc - media_off ||
+                tony_flash_write_safe(dp + skip, dlen - skip, tf_write_base + media_off) < 0) {
                 return tf_ack(1);
             }
         }
@@ -361,8 +370,8 @@ static int tf_handle_frame(u32 size)
         u32 mlen = tf_be(tf_hdr4, 4);
         if (mlen != tf_used - 4 || tf_running_sum != tf_be(p, 4)) { return tf_ack(1); }
         u8 head[16], tail[2];
-        tzflash_read(head, 16, tf_write_base);
-        tzflash_read(tail, 2, tf_write_base + mlen - 2);
+        if (tzflash_read(head, 16, tf_write_base) < 0 ||
+            tzflash_read(tail, 2, tf_write_base + mlen - 2) < 0) { return tf_ack(1); }
         if (tf_kind == 2) {
             if (head[0] != 0xFF || head[1] != 0xD8 || tail[0] != 0xFF || tail[1] != 0xD9) {
                 return tf_ack(1);
@@ -372,13 +381,15 @@ static int tf_handle_frame(u32 size)
                 return tf_ack(1);
             }
         }
-        if (g_tony_dir.count < TONY_MAX_ITEMS) {
-            tony_media_item_t *it = &g_tony_dir.items[g_tony_dir.count++];
+        if (g_tony_dir.count >= TONY_MAX_ITEMS) { return tf_ack(5); }
+        {
+            media_next = g_tony_dir;
+            tony_media_item_t *it = &media_next.items[media_next.count++];
             it->off   = tf_write_base;
             it->len   = mlen;
             it->kind  = tf_kind;
             it->alloc = tf_write_alloc;
-            tony_dir_save();
+            if (tony_dir_commit() < 0) { return tf_ack(1); }
         }
         g_tony_media_dirty = 1;
         return tf_ack(2);
@@ -456,7 +467,7 @@ static size_t tony_jpg_in(JDEC *jd, uint8_t *buf, size_t nbyte)
     if (nbyte > rem) { nbyte = rem; }
     if (buf) {
         if (s->mem_ptr) { memcpy(buf, s->mem_ptr + s->pos, nbyte); }
-        else { tzflash_read(buf, (u32)nbyte, s->flash_addr + s->pos); }
+        else if (tzflash_read(buf, (u32)nbyte, s->flash_addr + s->pos) < 0) { return 0; }
     }
     s->pos += (u32)nbyte;
     return nbyte;
@@ -570,10 +581,11 @@ static int tony_draw_jpeg_common(const u8 *mem_ptr, u32 flash_addr, u32 len, u8 
         .strip = strip, .strip_y = -1, .strip_h = 0, .capture_blur = capture_blur
     };
     JRESULT r = jd_prepare(&jd, tony_jpg_in, pool, 3200, &src);
+    if (r == JDR_OK && (jd.width != 240 || jd.height != 240)) { r = JDR_FMT1; }
     if (r == JDR_OK) {
         wdt_clear();
         r = jd_decomp(&jd, tony_jpg_out, 0);
-        tony_flush_strip(&src);
+        if (r == JDR_OK) { tony_flush_strip(&src); }
         if (r == JDR_OK && capture_blur) { tony_blur_finish(); }
     }
     if (strip) { lv_mem_free(strip); }
@@ -606,13 +618,13 @@ static int tony_avi_next_frame(const tony_media_item_t *it, u32 *cursor, u32 *ou
         while (pos + 10 < it->len) {
             wdt_clear();
             u32 chunk = (it->len - pos > 64) ? 64 : (it->len - pos);
-            tzflash_read(buf, chunk, it->off + pos);
+            if (tzflash_read(buf, chunk, it->off + pos) < 0) { return -1; }
             for (u32 i = 0; i + 10 <= chunk; i++) {
                 if (buf[i] == '0' && buf[i + 1] == '0' && buf[i + 2] == 'd' &&
                     (buf[i + 3] == 'c' || buf[i + 3] == 'b')) {
                     u32 flen = (u32)buf[i + 4] | ((u32)buf[i + 5] << 8) |
                                ((u32)buf[i + 6] << 16) | ((u32)buf[i + 7] << 24);
-                    if (flen >= 16 && pos + i + 8 + flen <= it->len &&
+                    if (flen >= 16 && flen <= it->len - pos - i - 8 &&
                         buf[i + 8] == 0xFF && buf[i + 9] == 0xD8) {
                         *out_addr = it->off + pos + i + 8;
                         *out_len  = flen;
@@ -665,7 +677,7 @@ u16 tony_dbg_read(u16 offset, u8 *buf, u16 max_len)
 {
     char snap[120];
     int n = snprintf(snap, sizeof(snap),
-        "TONY v1.0 BAT=%u%%(%umV) CHG=%u MEDIA=%u/%u FREE=%uK PAGE=%u BLE=%u RX=%u",
+        "TONY v1.11.0 BAT=%u%%(%umV) CHG=%u MEDIA=%u/%u FREE=%uK PAGE=%u BLE=%u RX=%u",
         (unsigned)get_vbat_percent(), (unsigned)get_vbat_value(),
         (unsigned)get_charge_online_flag(),
         (unsigned)g_tony_dir.count, (unsigned)TONY_MAX_ITEMS,
@@ -673,6 +685,7 @@ u16 tony_dbg_read(u16 offset, u8 *buf, u16 max_len)
         (unsigned)g_tony_cur_page, (unsigned)bt_rcsp_ble_conn_num(),
         (unsigned)g_tony_rx_active);
     if (n < 0) { return 0; }
+    if (n >= (int)sizeof(snap)) { n = sizeof(snap) - 1; }
     if (offset >= (u16)n) { return 0; }
     u16 rem = (u16)n - offset;
     if (!buf) { return rem; }
