@@ -2,7 +2,7 @@
 
 **Turn your RAYLAMON BG02 round E-Badge into a more capable, customizable Bluetooth gadget — while keeping SuperBand app compatibility.**
 
-Tony E-Badge is an independent, MIT-licensed custom firmware project for the BG02 (`LJ733_MB_V1.5`, JieLi AC7076A6). It includes a 240×240 round touch interface with frosted-glass radial menu, Control Center status shade, card-based settings, 12 built-in touch games, A/B atomic crash-safe flash storage, wireless BLE OTA updates, a Python debug console, a portable FitPro protocol core and a standalone UI simulator.
+Tony E-Badge is an independent, MIT-licensed custom firmware project for the BG02 (`LJ733_MB_V1.5`, JieLi AC7076A6). It includes a 240×240 round touch interface with frosted-glass radial menu, Control Center status shade, card-based settings, 16 built-in touch games, A/B atomic crash-safe flash storage, wireless BLE OTA updates, a Python debug console, a portable FitPro protocol core and a standalone UI simulator.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE) [![Target: BG02](https://img.shields.io/badge/Target-BG02-6d5dfc)](#supported-hardware) [![SuperBand compatibility](https://img.shields.io/badge/SuperBand-iOS%20%26%20Android-16803c)](#superband-compatibility)
 
@@ -10,9 +10,13 @@ Tony E-Badge is an independent, MIT-licensed custom firmware project for the BG0
 
 ## Interface Preview
 
-| Gallery | Radial Menu | Status Shade | 8 Touch Games | Brick Breaker |
-| :---: | :---: | :---: | :---: | :---: |
-| ![Gallery](docs/images/ui-gallery.png) | ![Radial Menu](docs/images/ui-radial-menu.png) | ![Status Shade](docs/images/ui-status-shade.png) | ![Games Menu](docs/images/ui-games-menu.png) | ![Brick Breaker](docs/images/ui-game-bricks.png) |
+| Gallery | Radial Menu | Control Center Shade | Card-Based Settings |
+| :---: | :---: | :---: | :---: |
+| ![Gallery](docs/images/ui-gallery.png) | ![Radial Menu](docs/images/ui-radial-menu.png) | ![Control Center Shade](docs/images/ui-status-shade.png) | ![Settings](docs/images/ui-settings.png) |
+
+| 16 Touch Games | Ice Climber | Core Shield (360°) | Brick Breaker |
+| :---: | :---: | :---: | :---: |
+| ![16 Touch Games](docs/images/ui-games-menu.png) | ![Ice Climber](docs/images/ui-game-ice.png) | ![Core Shield](docs/images/ui-game-shield.png) | ![Brick Breaker](docs/images/ui-game-bricks.png) |
 
 > [!WARNING]
 > Custom firmware can cause data loss or brick your device. This build targets only the verified **BG02 / LJ733_MB_V1.5 / 2 MiB flash / chip key 0xB165** hardware, originally running V35922. A Bluetooth device name alone is not sufficient to identify compatible hardware. Wireless rollback to stock is not available without an internal wired backup. Read the [disclaimer](DISCLAIMER.md) and [flashing guide](firmware/bg02/README.md) before installing.
@@ -24,7 +28,7 @@ Tony E-Badge is an independent, MIT-licensed custom firmware project for the BG0
 | Round touchscreen UI | Full-screen photo/video gallery with ping-pong DMA & zero-tear transitions, frosted-glass radial menu with custom Gamepad icon, Control Center pull-down shade, card-based settings and power controls |
 | Control Center & Settings | Live battery bar, live BLE connection indicator (`Linked` / `On` / `Off`), one-tap BLE On/Off toggle to save battery, stepped `-`/`+` brightness and alert volume cards with per-press tone preview |
 | SuperBand compatibility | Photo and video/GIF transfer, time synchronization, Find equipment and media storage telemetry on iOS and Android |
-| Built-in games (12) | Balloon Pop, Tower Stack, Flappy Dot, Catch Stars, Color Ring, Brick Breaker, Whack-a-Mole, Space Dodge, Neon Pong, Target Rush, Core Shield and Jump Run — with smooth drag controls and touch exit |
+| Built-in games (16) | Balloon Pop, Tower Stack, Flappy Dot, Catch Stars, Color Ring, Brick Breaker, Whack-a-Mole, Space Dodge, Neon Pong, Target Rush, Core Shield, Jump Run, Ice Climber, Laser Tunnel, Meteor Blast and Gravity Flip — with smooth drag controls and touch exit |
 | Crash-safe media storage | Up to 6 uploads in 208 KiB (`0x1A6000..0x1DA000`) backed by an 8 KiB A/B atomic rollback directory (`0x1A4000` / `0x1A5000`, `seq` + `CRC32`) with built-in Format / `clear` recovery |
 | Power management | Idle CPU clock release and auto-dimming across all static UI screens, 20 s auto-sleep, instant full-frame wake and manual BLE power toggle |
 | Wireless updates | BLE OTA (`qix rcsp-flash`) for subsequent compatible Tony E-Badge firmware builds |

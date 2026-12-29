@@ -10,7 +10,7 @@ Built for BG02 LJ733_MB_V1.5, V35922 layout, 2 MiB flash and chip key 0xB165. Ve
 
 - **Display, Wake & Touch Polish:** Ping-pong double-buffered DMA JPEG strips overlap CPU decode with SPI transfer. Backlight-synchronized wake and photo swaps eliminate half-old/half-new tearing. Swipe and screen-switch guards (`lv_indev_wait_release` + debounce) prevent accidental taps when opening the shade or swiping photos.
 - **Control Center Shade & Card-Based Settings:** Redesigned pull-down shade with clock, dynamic battery bar, live BLE status (`Linked` / `On` / `Off`), free storage, and 2×2 quick tiles (**BLE On/Off**, Brightness, Settings, OTA). Redesigned Settings with stepped `-`/`+` Brightness and Alert Volume cards (with level bars), BLE toggle, OTA, and Power.
-- **12 Touch Games (3 pages × 4):** Added **Neon Pong**, **Target Rush**, **Core Shield** (360° round-screen defense), and **Jump Run** (endless runner with double-jump) alongside the original 8 games; locked game physics to a steady 33 FPS, added smooth continuous finger drag (`LV_EVENT_PRESSING`), wave respawn + angle bounce in Brick Breaker, an in-game exit (`×`) button, and a custom drawn **Gamepad** icon in the Radial Menu.
+- **16 Touch Games (4 pages × 4):** Added **Neon Pong**, **Target Rush**, **Core Shield** (360° round-screen defense), **Jump Run** (endless runner with double-jump), **Ice Climber** (Icy Tower-style platform climber), **Laser Tunnel**, **Meteor Blast** (auto-fire space shooter), and **Gravity Flip** alongside the original 8 games; locked game physics to a steady 33 FPS, added smooth continuous finger drag (`LV_EVENT_PRESSING`), wave respawn + angle bounce in Brick Breaker, an in-game exit (`×`) button, and a custom drawn **Gamepad** icon in the Radial Menu.
 - **Audio & Battery Savings:** Crisp 2.2 kHz tone preview plays on every `+`/`-` volume press (note: BG02 `LJ733_MB_V1.5` has a Class-D speaker and no microphone). Idle max-clock release (1.5 s), auto-dimming (30% at 4 s, 10% at 10 s), slower idle polling (30 ms), and 20 s auto-sleep now apply across all static UI screens — plus manual BLE On/Off toggle to cut radio draw when not needed.
 - **A/B Atomic Flash Storage:** Store up to six uploads in 208 KiB (`0x1A6000..0x1DA000`), allocated in 4 KiB blocks, with an **8 KiB A/B atomic directory** (`0x1A4000` / `0x1A5000`) protected by sequence numbers and CRC32. Writes always target the inactive slot first and verify readback; a power loss or flash write error automatically rolls back to the previous valid index without data loss. Includes explicit **Format** recovery in the Delete screen and BLE `clear` command. Built-in images are protected.
 - **Stack & Memory Hardening:** Reduced stack use in the LVGL task, BLE discovery callback, and config/rendering helpers ([stack review](../../docs/BG02-STACK.md): 45 → 40 linker frame warnings). Checked configuration records, FlashDB key lengths, and RCSP attribute sizes.
@@ -19,7 +19,7 @@ Built for BG02 LJ733_MB_V1.5, V35922 layout, 2 MiB flash and chip key 0xB165. Ve
 
 | File                                                             | Target                                     | Size          | SHA-256                                                            |
 | ---------------------------------------------------------------- | ------------------------------------------ | ------------- | ------------------------------------------------------------------ |
-| [`tony-e-badge-bg02-v1.11.1.ufw`](tony-e-badge-bg02-v1.11.1.ufw) | BG02 (`LJ733_MB_V1.5`, `V35922`, `0xB165`) | `1,217,760` B | `06fd9baebb87dd8cbfe16039337bd59f9ec19827098180e4c53ea9b0febb950c` |
+| [`tony-e-badge-bg02-v1.11.1.ufw`](tony-e-badge-bg02-v1.11.1.ufw) | BG02 (`LJ733_MB_V1.5`, `V35922`, `0xB165`) | `1,217,760` B | `452540015c258d3278a0e2b6b5334ad1d7252df59f4c7939b54b0babe6ec2d5e` |
 
 Verify the checksum before flashing:
 
@@ -29,7 +29,7 @@ shasum -a 256 firmware/bg02/tony-e-badge-bg02-v1.11.1.ufw
 
 ### Reference flash layout
 
-- `PRCT`: `0x000000..0x0F9000` (`app.bin` = `986,016` B before packaging)
+- `PRCT`: `0x000000..0x0F9000` (`app.bin` = `987,648` B before packaging)
 - `VM`: `0x0F9000..0x104000` (44 KiB)
 - `MODE`: `0x104000..0x18D000`
 - `RESFS`: `0x18D000..0x1FB000`
@@ -97,7 +97,7 @@ Available commands:
 ## Source Files Included
 
 - [`tony_fitpro.h`](tony_fitpro.h) — SuperBand FitPro BLE receiver (`7E400001..4`), A/B atomic CRC32 flash media store (`0x1A4000..0x1DA000`), ping-pong DMA `tjpgd` JPEG 4:4:4 & MJPG AVI renderer, and `7E400005` BLE Debug Console.
-- [`tony_ui.h`](tony_ui.h) — LVGL v8 240×240 round UI: full-bleed Gallery, frosted-blur Radial Menu with custom Gamepad icon, Control Center Status Shade, 12 Touch Games (3 pages), Slideshow, Flashlight, Ambient Light, Card-Based Settings (Brightness, Volume, BLE On/Off), Power menu, and `BG02 UPDATE` hook.
+- [`tony_ui.h`](tony_ui.h) — LVGL v8 240×240 round UI: full-bleed Gallery, frosted-blur Radial Menu with custom Gamepad icon, Control Center Status Shade, 16 Touch Games (4 pages), Slideshow, Flashlight, Ambient Light, Card-Based Settings (Brightness, Volume, BLE On/Off), Power menu, and `BG02 UPDATE` hook.
 - [`tony_wallpapers.h`](tony_wallpapers.h) — Built-in 240×240 wallpaper assets embedded directly in flash.
 - [`tony-e-badge.patch`](tony-e-badge.patch) — 19-file SDK integration patch that wires `Tony E-Badge` into the JieLi `AC707N` SDK without bundling the proprietary SDK itself.
 - [`Dockerfile.bg02`](Dockerfile.bg02) — `linux/amd64` Ubuntu 22.04 build container (works on Linux and Apple Silicon macOS via Colima + Rosetta 2).
