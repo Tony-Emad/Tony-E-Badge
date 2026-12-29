@@ -2,7 +2,7 @@
 
 **Turn your RAYLAMON BG02 round E-Badge into a more capable, customizable Bluetooth gadget — while keeping SuperBand app compatibility.**
 
-Tony E-Badge is an independent, MIT-licensed custom firmware project for the BG02 (`LJ733_MB_V1.5`, JieLi AC7076A6). It includes a 240×240 touch interface, eight built-in games, wireless BLE OTA updates, a Python debug console, a portable FitPro protocol core and a standalone UI simulator.
+Tony E-Badge is an independent, MIT-licensed custom firmware project for the BG02 (`LJ733_MB_V1.5`, JieLi AC7076A6). It includes a 240×240 round touch interface with frosted-glass radial menu, Control Center status shade, card-based settings, 12 built-in touch games, A/B atomic crash-safe flash storage, wireless BLE OTA updates, a Python debug console, a portable FitPro protocol core and a standalone UI simulator.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE) [![Target: BG02](https://img.shields.io/badge/Target-BG02-6d5dfc)](#supported-hardware) [![SuperBand compatibility](https://img.shields.io/badge/SuperBand-iOS%20%26%20Android-16803c)](#superband-compatibility)
 
@@ -21,12 +21,14 @@ Tony E-Badge is an independent, MIT-licensed custom firmware project for the BG0
 
 | Feature | What's included |
 | --- | --- |
-| Round touchscreen UI | Full-screen photo/video gallery, frosted-glass radial menu, pull-down status shade, settings and power controls |
+| Round touchscreen UI | Full-screen photo/video gallery with ping-pong DMA & zero-tear transitions, frosted-glass radial menu with custom Gamepad icon, Control Center pull-down shade, card-based settings and power controls |
+| Control Center & Settings | Live battery bar, live BLE connection indicator (`Linked` / `On` / `Off`), one-tap BLE On/Off toggle to save battery, stepped `-`/`+` brightness and alert volume cards with per-press tone preview |
 | SuperBand compatibility | Photo and video/GIF transfer, time synchronization, Find equipment and media storage telemetry on iOS and Android |
-| Built-in games | Balloon Pop, Tower Stack, Flappy Dot, Catch Stars, Color Ring, Brick Breaker, Whack-a-Mole and Space Dodge |
-| Everyday utilities | Slideshow, flashlight, ambient light, battery percentage and free-space information |
-| Wireless updates | BLE OTA for subsequent compatible Tony E-Badge firmware builds |
-| Developer tools | BLE debug console, Python CLI, live logs, battery/heap telemetry, C/WASM FitPro receiver and protocol documentation |
+| Built-in games (12) | Balloon Pop, Tower Stack, Flappy Dot, Catch Stars, Color Ring, Brick Breaker, Whack-a-Mole, Space Dodge, Neon Pong, Reflex Tap, Mini Snake and Orbit Dash — with smooth drag controls and touch exit |
+| Crash-safe media storage | Up to 6 uploads in 208 KiB (`0x1A6000..0x1DA000`) backed by an 8 KiB A/B atomic rollback directory (`0x1A4000` / `0x1A5000`, `seq` + `CRC32`) with built-in Format / `clear` recovery |
+| Power management | Idle CPU clock release and auto-dimming across all static UI screens, 20 s auto-sleep, instant full-frame wake and manual BLE power toggle |
+| Wireless updates | BLE OTA (`qix rcsp-flash`) for subsequent compatible Tony E-Badge firmware builds |
+| Developer tools | BLE debug console (`7E400005`), Python CLI, live logs, battery/heap telemetry, C/WASM FitPro receiver, pre-flash verification guide and protocol docs |
 
 ## Try it without hardware
 
@@ -43,6 +45,7 @@ The simulator is a UI and protocol reference, not a guarantee of hardware compat
 | Flash | 2 MiB internal SPI NOR (`0x856015`, chip key `0xB165`) |
 | Display | 240×240 round SPI LCD (`ST7789P3`) |
 | Touch | CST816D over hardware I²C0 (`PA6` SCL / `PA5` SDA) |
+| Audio | Built-in Class-D speaker (no microphone on `LJ733_MB_V1.5`) |
 | Buttons | Two physical ADC buttons on `PB7` |
 
 **Not supported:** 4 MiB E87 / DG01 builds and unverified BG02 hardware revisions. Do not cross-flash firmware.
@@ -86,6 +89,9 @@ See [the debug console source](tools/tony_ble_debug.py) and [firmware documentat
 
 | Path | Contents |
 | --- | --- |
+| [docs/FLASHING.md](docs/FLASHING.md) | Pre-flash build verification checklist, BLE OTA flashing steps and post-flash test guide |
+| [docs/BG02-STACK.md](docs/BG02-STACK.md) | LLVM linker stack-frame audit for BG02 |
+| [docs/PROTOCOL.md](docs/PROTOCOL.md) | SuperBand FitPro BLE protocol specification |
 | [firmware/bg02/](firmware/bg02/) | Prebuilt BLE OTA firmware, C source modules, SDK integration patch and Dockerfile |
 | [firmware/fitpro/](firmware/fitpro/) | Portable C/WASM FitPro receiver core |
 | [tools/](tools/) | Python BLE debug console |

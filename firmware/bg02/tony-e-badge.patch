@@ -528,7 +528,7 @@ index 28f0935..8b45fd1 100644
  /*GIF decoder library*/
  #define LV_USE_GIF 0
 diff --git a/SDK/apps/common/ui/lvgl_v8/lvgl_main.c b/SDK/apps/common/ui/lvgl_v8/lvgl_main.c
-index 2b1521c..37b8f7e 100644
+index 2b1521c..9e0c806 100644
 --- a/SDK/apps/common/ui/lvgl_v8/lvgl_main.c
 +++ b/SDK/apps/common/ui/lvgl_v8/lvgl_main.c
 @@ -46,6 +46,7 @@ static u16 lvgl_timeout_id = 0;
@@ -1038,8 +1038,8 @@ index 2b1521c..37b8f7e 100644
 +#endif
              lv_timer_handler();
 +#ifdef CONFIG_BADGE_BOARD_BG02
-+            /* Match the existing ~20 ms touch polling cadence on a still photo. */
-+            if (photo_clock_released) { os_time_dly(2); continue; }
++            /* Lower idle polling cadence (~30 ms) when static UI released max clock. */
++            if (photo_clock_released) { os_time_dly(3); continue; }
 +#endif
              os_time_dly(1);   /* ~10 ms */
          }
@@ -1337,10 +1337,20 @@ index b2eff50..8df4ba0 100644
  #endif
  
 diff --git a/SDK/audio/interface/player/key_tone_player.c b/SDK/audio/interface/player/key_tone_player.c
-index dcf1910..0541929 100644
+index dcf1910..abcf20f 100644
 --- a/SDK/audio/interface/player/key_tone_player.c
 +++ b/SDK/audio/interface/player/key_tone_player.c
-@@ -44,6 +44,40 @@ static void key_tone_player_callback(void *_player_id, int event)
+@@ -30,6 +30,9 @@ static void key_tone_player_callback(void *_player_id, int event)
+         }
+         if (g_play_cnt) {
+             g_play_cnt--;
++#ifdef CONFIG_BADGE_BOARD_BG02
++            if (!player->file) { player->index = 0; }
++#endif
+             int err = jlstream_start(player->stream);
+             if (err == 0) {
+                 break;
+@@ -44,6 +47,40 @@ static void key_tone_player_callback(void *_player_id, int event)
  }
  
  
@@ -1348,7 +1358,7 @@ index dcf1910..0541929 100644
 +#include "jldemuxer.h"
 +/* One short, decaying sine in the SDK normal.sin format. No resource partition
 + * or audio buffer allocation. The SDK owns output routing and teardown. */
-+static const u32 badge_beep[] = { 1u << 16, 1024u * 1024, 1920, 0, 100 };
++static const u32 badge_beep[] = { 1u << 16, 1024u * 1024, 2200, 0, 160 };
 +static const struct stream_file_ops badge_ops;
 +static int badge_read(void *file, u8 *buf, int len)
 +{
@@ -1381,7 +1391,7 @@ index dcf1910..0541929 100644
  static int key_tone_player_start(struct tone_player *player)
  {
      int err = -EINVAL;
-@@ -58,7 +92,11 @@ static int key_tone_player_start(struct tone_player *player)
+@@ -58,7 +95,11 @@ static int key_tone_player_start(struct tone_player *player)
      int player_id = player->player_id;
      jlstream_set_callback(player->stream, (void *)player_id, key_tone_player_callback);
      jlstream_set_scene(player->stream, player->scene);
@@ -1394,7 +1404,7 @@ index dcf1910..0541929 100644
  
      err = jlstream_start(player->stream);
      if (err) {
-@@ -104,3 +142,11 @@ int play_key_tone_file(const char *file_name)
+@@ -104,3 +145,14 @@ int play_key_tone_file(const char *file_name)
      return key_tone_player_start(player);
  }
  
@@ -1402,7 +1412,10 @@ index dcf1910..0541929 100644
 +#ifdef CONFIG_BADGE_BOARD_BG02
 +int badge_volume_preview(void)
 +{
-+    if (g_player) { return 0; }
++    if (g_player) {
++        g_play_cnt = 1;
++        return 0;
++    }
 +    return play_key_tone_file(NULL);
 +}
 +#endif

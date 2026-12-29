@@ -711,12 +711,17 @@ static void tony_photo_pressed(lv_event_t *e)
 static void tony_photo_power_tick(void)
 {
     u32 idle = lv_disp_get_inactive_time(NULL);
-    if (g_tpage != TONY_PAGE_GALLERY || !tony_gallery_owns_panel() ||
+    int is_static_ui = (g_tpage == TONY_PAGE_MENU || g_tpage == TONY_PAGE_SHADE ||
+                        g_tpage == TONY_PAGE_SETTINGS || g_tpage == TONY_PAGE_GAMES ||
+                        g_tpage == TONY_PAGE_DELETE || g_tpage == TONY_PAGE_POWER);
+    int is_still_photo = (g_tpage == TONY_PAGE_GALLERY && tony_gallery_owns_panel() &&
+                          (g_tgallery_idx < TONY_BUILTIN_WP_COUNT ||
+                           (g_tgallery_idx < TONY_BUILTIN_WP_COUNT + g_tony_dir.count &&
+                            g_tony_dir.items[g_tgallery_idx - TONY_BUILTIN_WP_COUNT].kind == 2)));
+    if ((!is_still_photo && !is_static_ui) ||
         g_tmedia_need_draw || g_tony_rx_active || g_tony_media_dirty ||
         g_tony_find_active || g_tony_dbg_cmd || g_on_update_scr || g_badge_update_active ||
-        idle < 1500 || (g_tgallery_idx >= TONY_BUILTIN_WP_COUNT &&
-        (g_tgallery_idx >= TONY_BUILTIN_WP_COUNT + g_tony_dir.count ||
-         g_tony_dir.items[g_tgallery_idx - TONY_BUILTIN_WP_COUNT].kind != 2))) {
+        idle < 1500) {
         photo_resume();
         return;
     }
@@ -824,6 +829,7 @@ static void tony_volume_update(int direction)
 static void tony_volume_cb(lv_event_t *e)
 {
     if (e && !tony_page_ready()) { return; }
+    photo_resume();
     tony_volume_update(lv_event_get_user_data(e) ? 1 : -1);
 }
 
@@ -1331,9 +1337,49 @@ static void tony_ui_build(void)
         lv_obj_set_style_shadow_width(b, 0, 0);
         lv_obj_add_flag(b, LV_OBJ_FLAG_GESTURE_BUBBLE);
         lv_obj_add_event_cb(b, tony_menu_btn_cb, LV_EVENT_SHORT_CLICKED, (void *)(size_t)i);
-        lv_obj_t *l = lv_label_create(b);
-        lv_label_set_text(l, rsym[i]);
-        lv_obj_center(l);
+        if (i == 0) {
+            /* Crisp miniature gamepad icon instead of cramped "GAME" text */
+            lv_obj_t *gp = lv_obj_create(b);
+            lv_obj_set_size(gp, 24, 14);
+            lv_obj_center(gp);
+            lv_obj_clear_flag(gp, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+            lv_obj_set_style_bg_color(gp, lv_color_white(), 0);
+            lv_obj_set_style_border_width(gp, 0, 0);
+            lv_obj_set_style_radius(gp, 7, 0);
+            lv_obj_set_style_pad_all(gp, 0, 0);
+            /* D-pad cross on left */
+            lv_obj_t *dh = lv_obj_create(gp);
+            lv_obj_set_size(dh, 6, 2);
+            lv_obj_align(dh, LV_ALIGN_LEFT_MID, 4, 0);
+            lv_obj_clear_flag(dh, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+            lv_obj_set_style_bg_color(dh, lv_color_hex(rcol[0]), 0);
+            lv_obj_set_style_border_width(dh, 0, 0);
+            lv_obj_t *dv = lv_obj_create(gp);
+            lv_obj_set_size(dv, 2, 6);
+            lv_obj_align(dv, LV_ALIGN_LEFT_MID, 6, 0);
+            lv_obj_clear_flag(dv, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+            lv_obj_set_style_bg_color(dv, lv_color_hex(rcol[0]), 0);
+            lv_obj_set_style_border_width(dv, 0, 0);
+            /* Two action dots on right */
+            lv_obj_t *a1 = lv_obj_create(gp);
+            lv_obj_set_size(a1, 3, 3);
+            lv_obj_align(a1, LV_ALIGN_RIGHT_MID, -7, -2);
+            lv_obj_clear_flag(a1, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+            lv_obj_set_style_bg_color(a1, lv_color_hex(rcol[0]), 0);
+            lv_obj_set_style_border_width(a1, 0, 0);
+            lv_obj_set_style_radius(a1, LV_RADIUS_CIRCLE, 0);
+            lv_obj_t *a2 = lv_obj_create(gp);
+            lv_obj_set_size(a2, 3, 3);
+            lv_obj_align(a2, LV_ALIGN_RIGHT_MID, -4, 2);
+            lv_obj_clear_flag(a2, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+            lv_obj_set_style_bg_color(a2, lv_color_hex(rcol[0]), 0);
+            lv_obj_set_style_border_width(a2, 0, 0);
+            lv_obj_set_style_radius(a2, LV_RADIUS_CIRCLE, 0);
+        } else {
+            lv_obj_t *l = lv_label_create(b);
+            lv_label_set_text(l, rsym[i]);
+            lv_obj_center(l);
+        }
     }
 
     /* 3. Pull-Down Status / Control Shade (Control Center layout) */
