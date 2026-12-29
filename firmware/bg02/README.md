@@ -6,7 +6,7 @@ Experimental BLE OTA firmware (`.ufw`) and custom C source modules for the **RAY
 
 ## v1.11.1 prerelease
 
-Built for BG02 LJ733_MB_V1.5, V35922 layout, 2 MiB flash and chip key 0xB165. **No device tests or flashing were performed.** The package matches the reference layout. Verify your hardware and recovery options before installation.
+Built for BG02 LJ733_MB_V1.5, V35922 layout, 2 MiB flash and chip key 0xB165. Verified to package, flash over BLE OTA (`qix rcsp-flash`), and boot on target hardware; full UI, media, audio, and battery endurance testing is ongoing. See the [pre-flash verification & flashing guide](../../docs/FLASHING.md) before installing.
 
 - Reduced stack use in the LVGL task and BLE discovery callback. Both frame warnings cleared with the original compiler settings. The [stack review](../../docs/BG02-STACK.md) compares 45 previous warnings with 40 remaining warnings. Runtime headroom is unmeasured.
 - Checked configuration records, FlashDB key lengths and RCSP attribute sizes. Reused JPEG workspace for blur and separated drawing scratch from input events.
@@ -17,8 +17,8 @@ Built for BG02 LJ733_MB_V1.5, V35922 layout, 2 MiB flash and chip key 0xB165. **
 
 ## Prebuilt Firmware Download
 
-| File | Target | Size | SHA-256 |
-|---|---|---|---|
+| File                                                             | Target                                     | Size          | SHA-256                                                            |
+| ---------------------------------------------------------------- | ------------------------------------------ | ------------- | ------------------------------------------------------------------ |
 | [`tony-e-badge-bg02-v1.11.1.ufw`](tony-e-badge-bg02-v1.11.1.ufw) | BG02 (`LJ733_MB_V1.5`, `V35922`, `0xB165`) | `1,213,664` B | `a138e87be2f051984a2e11e5cda73765bdd4ce26572e8920aa062f5d38239bed` |
 
 Verify the checksum before flashing:
@@ -28,6 +28,7 @@ shasum -a 256 firmware/bg02/tony-e-badge-bg02-v1.11.1.ufw
 ```
 
 ### Reference flash layout
+
 - `PRCT`: `0x000000..0x0F9000` (`app.bin` = `980,896` B before packaging)
 - `VM`: `0x0F9000..0x104000` (44 KiB)
 - `MODE`: `0x104000..0x18D000`
@@ -40,7 +41,10 @@ shasum -a 256 firmware/bg02/tony-e-badge-bg02-v1.11.1.ufw
 
 ## Flashing Over Bluetooth (BLE OTA)
 
+> For the complete **pre-flash build verification checklist** (`shasum`, `inspect_bg02_ota.py`, stack/bounds checks), **macOS `EC-BADGE` discovery fallback**, and **post-flash testing checklist**, see **[`docs/FLASHING.md`](../../docs/FLASHING.md)**.
+
 > ⚠️ **Before flashing:**
+>
 > 1. Disconnect the badge from the SuperBand phone app.
 > 2. Delete existing photos/videos on the badge to leave maximum free `RESFS` space for the 68 KiB OTA loader.
 > 3. Ensure battery is above **50%** and keep the badge close to your computer.
@@ -80,6 +84,7 @@ python3 ../../tools/tony_ble_debug.py
 ```
 
 Available commands:
+
 - `stat` — live battery %, mV, LVGL heap free/usage, flash media count & free KiB
 - `log` — dump the 512-byte circular event log
 - `ota` — switch the badge into `BG02 UPDATE` (`AE00` RCSP) mode remotely

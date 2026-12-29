@@ -6,7 +6,7 @@ Tony E-Badge is an independent, MIT-licensed custom firmware project for the BG0
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE) [![Target: BG02](https://img.shields.io/badge/Target-BG02-6d5dfc)](#supported-hardware) [![SuperBand compatibility](https://img.shields.io/badge/SuperBand-iOS%20%26%20Android-16803c)](#superband-compatibility)
 
-**[Interface preview](#interface-preview) · [Firmware & installation](firmware/bg02/README.md) · [BLE protocol docs](docs/PROTOCOL.md) · [Request a feature](https://github.com/Tony-Emad/Tony-E-Badge/issues/new?template=question.yml)**
+**[Interface preview](#interface-preview) · [Flashing & pre-flash checklist](docs/FLASHING.md) · [Firmware & build setup](firmware/bg02/README.md) · [BLE protocol docs](docs/PROTOCOL.md) · [Request a feature](https://github.com/Tony-Emad/Tony-E-Badge/issues/new?template=question.yml)**
 
 ## Interface Preview
 
@@ -49,8 +49,9 @@ The simulator is a UI and protocol reference, not a guarantee of hardware compat
 
 ## Download and install
 
-- [BG02 v1.11.1 prerelease (.ufw, hardware verification pending)](firmware/bg02/tony-e-badge-bg02-v1.11.1.ufw)
-- [Installation guide, SHA-256 checksum, BLE OTA instructions and Docker build setup](firmware/bg02/README.md)
+- [BG02 v1.11.1 prerelease (.ufw)](firmware/bg02/tony-e-badge-bg02-v1.11.1.ufw)
+- [Pre-flash verification & BLE OTA flashing guide](docs/FLASHING.md)
+- [Firmware details, SHA-256 checksum and Docker build setup](firmware/bg02/README.md)
 - [Safety and recovery limitations](DISCLAIMER.md)
 
 Before flashing, confirm the exact board revision, flash geometry and chip key. Make a verified wired backup of the stock firmware and understand recovery options. Disconnect SuperBand, remove stored media as instructed in the flashing guide and ensure adequate battery charge.
