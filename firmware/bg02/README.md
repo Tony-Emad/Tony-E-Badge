@@ -8,7 +8,13 @@ Ready-to-flash BLE OTA firmware (`.ufw`) and custom C source modules for the **R
 
 | File | Target | Size | SHA-256 |
 |---|---|---|---|
-| [`tony-e-badge-bg02-v1.ufw`](tony-e-badge-bg02-v1.ufw) | BG02 (`LJ733_MB_V1.5`, `V35922`, `0xB165`) | `1,193,184` B | `05315e7a48587d1ee4d1a69b05c28667ffa88fea27d74bead39fb0879ed20919` |
+| [`tony-e-badge-bg02-v1.ufw`](tony-e-badge-bg02-v1.ufw) | BG02 (`LJ733_MB_V1.5`, `V35922`, `0xB165`) | `1,217,760` B | `38f6cdb1da4be536df2dd207ed058f3530c5fe77a744d946be51d73f4c3a9553` |
+
+Verify the checksum before flashing:
+
+```bash
+shasum -a 256 firmware/bg02/tony-e-badge-bg02-v1.ufw
+```
 
 ### Verified Flash Geometry
 - `PRCT`: `0x000000..0x0F9000` (`app.bin` = `962,624` B, 56 KiB headroom)
@@ -28,6 +34,17 @@ Ready-to-flash BLE OTA firmware (`.ufw`) and custom C source modules for the **R
 > 2. Delete existing photos/videos on the badge to leave maximum free `RESFS` space for the 68 KiB OTA loader.
 > 3. Ensure battery is above **50%** and keep the badge close to your computer.
 > 4. **Never** flash this image onto a 4 MiB badge (`E87` / `DG01`) or a different chip key.
+
+### Prerequisites (`qix` CLI)
+
+Install the `qix` BLE flashing tool from [DonutCatDev/jieli-ble-badge-research](https://github.com/DonutCatDev/jieli-ble-badge-research) (Python 3.10+):
+
+```bash
+git clone https://github.com/DonutCatDev/jieli-ble-badge-research.git
+python3 -m pip install -e jieli-ble-badge-research/tools/qix-ble
+```
+
+### Flash Steps
 
 1. Verify your badge is reachable and matches `V35922` (read-only check):
    ```bash
@@ -65,5 +82,30 @@ Available commands:
 
 - [`tony_fitpro.h`](tony_fitpro.h) — SuperBand FitPro BLE receiver (`7E400001..4`), safe flash media store (`0x1A4000..0x1DA000`), direct-to-LCD `tjpgd` JPEG 4:4:4 & MJPG AVI renderer, and `7E400005` BLE Debug Console.
 - [`tony_ui.h`](tony_ui.h) — LVGL v8 240×240 round UI: full-bleed Gallery, Radial Menu, Pull-Down Status Shade, 8 Touch Games, Slideshow, Flashlight, Ambient Light, Settings, Power menu, and `BG02 UPDATE` hook.
-- [`tony-e-badge.patch`](tony-e-badge.patch) — Clean 7-file SDK integration patch (`multi_protocol_main.c`, `ble_rcsp_adv.c`, `ble_rcsp_server.c`, `lvgl_main.c`, `lv_conf.h`, `tjpgdcnf.h`, `lock_wallpaper.h`) that wires `Tony E-Badge` into the JieLi `AC707N` SDK without bundling the proprietary SDK itself.
+- [`tony_wallpapers.h`](tony_wallpapers.h) — Built-in 240×240 wallpaper assets embedded directly in flash.
+- [`tony-e-badge.patch`](tony-e-badge.patch) — Clean 9-file SDK integration patch (`multi_protocol_main.c`, `ble_rcsp_adv.c`, `ble_rcsp_server.c`, `lvgl_main.c`, `lv_conf.h`, `lv_port_disp.c`, `lv_port_indev.c`, `tjpgdcnf.h`, `lock_wallpaper.h`) that wires `Tony E-Badge` into the JieLi `AC707N` SDK without bundling the proprietary SDK itself.
 - [`Dockerfile.bg02`](Dockerfile.bg02) — `linux/amd64` Ubuntu 22.04 build container (works on Linux and Apple Silicon macOS via Colima + Rosetta 2).
+
+---
+
+## Building from Source (Docker)
+
+Because the proprietary JieLi `AC707N` SDK is not bundled in this repository, source builds use the upstream [jieli-ble-badge-research](https://github.com/DonutCatDev/jieli-ble-badge-research) workspace and apply the Tony E-Badge modules and patch on top:
+
+```bash
+# 1. Build the linux/amd64 container image
+docker build --platform linux/amd64 -f firmware/bg02/Dockerfile.bg02 -t tony-bg02-build .
+
+# 2. Clone the build workspace & initialize the JieLi SDK
+git clone --recursive https://github.com/DonutCatDev/jieli-ble-badge-research.git fw
+cd fw && ./scripts/setup-badge-build.sh
+
+# 3. Copy Tony E-Badge headers and apply the 9-file SDK patch
+SDK=tools/community-re/jieli-sdks/e_badge_707_sdk_200
+cp ../firmware/bg02/tony_*.h "$SDK/SDK/apps/common/ui/lvgl_v8/"
+git -C "$SDK" apply "$(pwd)/../firmware/bg02/tony-e-badge.patch"
+
+# 4. Compile & package the BG02 BLE OTA image inside Docker
+docker run --rm --platform linux/amd64 -v "$(pwd):/work" tony-bg02-build \
+  bash -lc './scripts/build-badge-fw.sh --board bg02 --chipkey b165 --ota --bg02-directory firmware/bg02-v35922-resfs.bin'
+```

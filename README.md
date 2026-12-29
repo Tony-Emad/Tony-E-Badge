@@ -4,9 +4,15 @@
 
 Tony E-Badge is an independent, MIT-licensed custom firmware project for the BG02 (`LJ733_MB_V1.5`, JieLi AC7076A6). It includes a 240×240 touch interface, eight built-in games, wireless BLE OTA updates, a Python debug console, a portable FitPro protocol core and a standalone UI simulator.
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE) [![Target: BG02](https://img.shields.io/badge/Target-BG02-6d5dfc)](#supported-hardware) [![SuperBand compatibility](https://img.shields.io/badge/SuperBand-iOS%20%26%20Android-16803c)](#superband-compatibility)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE) [![Target: BG02](https://img.shields.io/badge/Target-BG02-6d5dfc)](#supported-hardware) [![SuperBand compatibility](https://img.shields.io/badge/SuperBand-iOS%20%26%20Android-16803c)](#superband-compatibility) [![Live Simulator](https://img.shields.io/badge/Simulator-Try%20Live-4f46e5)](https://tony-emad.github.io/Tony-E-Badge/)
 
-**[Try the simulator](#try-it-without-hardware) · [Firmware & installation](firmware/bg02/README.md) · [BLE protocol docs](docs/PROTOCOL.md) · [Request a feature](https://github.com/Tony-Emad/Tony-E-Badge/issues/new?template=question.yml)**
+**[Try the live simulator](https://tony-emad.github.io/Tony-E-Badge/) · [Firmware & installation](firmware/bg02/README.md) · [BLE protocol docs](docs/PROTOCOL.md) · [Request a feature](https://github.com/Tony-Emad/Tony-E-Badge/issues/new?template=question.yml)**
+
+## Interface Preview
+
+| Gallery | Radial Menu | Status Shade | 8 Touch Games | Brick Breaker |
+| :---: | :---: | :---: | :---: | :---: |
+| ![Gallery](docs/images/ui-gallery.png) | ![Radial Menu](docs/images/ui-radial-menu.png) | ![Status Shade](docs/images/ui-status-shade.png) | ![Games Menu](docs/images/ui-games-menu.png) | ![Brick Breaker](docs/images/ui-game-bricks.png) |
 
 > [!WARNING]
 > Custom firmware can cause data loss or brick your device. This build targets only the verified **BG02 / LJ733_MB_V1.5 / 2 MiB flash / chip key 0xB165** hardware, originally running V35922. A Bluetooth device name alone is not sufficient to identify compatible hardware. Wireless rollback to stock is not available without an internal wired backup. Read the [disclaimer](DISCLAIMER.md) and [flashing guide](firmware/bg02/README.md) before installing.
@@ -24,11 +30,12 @@ Tony E-Badge is an independent, MIT-licensed custom firmware project for the BG0
 
 ## Try it without hardware
 
-You can explore the interface and media-transfer workflow without flashing a physical badge:
+You can explore the interface, all eight games and the SuperBand FitPro media-transfer workflow directly in your browser without flashing a physical badge:
 
-1. Download [Tony-E-Badge.html](https://raw.githubusercontent.com/Tony-Emad/Tony-E-Badge/main/simulator/Tony-E-Badge.html) (save the HTML file locally).
-2. Open it in a modern browser.
-3. Try the gallery, menu, games, status shade and simulated FitPro media transfers.
+- **Live in browser:** [tony-emad.github.io/Tony-E-Badge](https://tony-emad.github.io/Tony-E-Badge/)
+- **Offline single-file HTML:** Download [Tony-E-Badge.html](https://raw.githubusercontent.com/Tony-Emad/Tony-E-Badge/main/simulator/Tony-E-Badge.html) and open it locally in any modern browser.
+
+![Tony E-Badge Interactive Simulator](docs/images/simulator-overview.png)
 
 The simulator is a UI and protocol reference, not a guarantee of hardware compatibility.
 
