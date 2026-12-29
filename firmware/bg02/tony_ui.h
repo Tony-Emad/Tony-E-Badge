@@ -63,8 +63,13 @@ static lv_obj_t *g_tlbl_shade_bat, *g_tlbl_shade_ble, *g_tlbl_shade_br, *g_tbar_
 static lv_obj_t *g_tbtn_shade_ble, *g_tlbl_shade_ble_btn;
 static lv_obj_t *g_tbtn_set_ble, *g_tlbl_set_ble_btn;
 static lv_obj_t *g_tbtn_set_slp, *g_tlbl_set_slp;
+static lv_obj_t *g_tbtn_set_lck, *g_tlbl_set_lck;
 static lv_obj_t *g_tlbl_set_br, *g_tbar_set_br, *g_tbar_set_vol;
 static u8 g_tony_sleep_idx = 0; /* 0=Always On, 1=20s, 2=60s, 3=5m */
+static u8 g_tony_autolock_en = 0;    /* 1 = auto-lock touch on Home after 10s */
+static u8 g_tony_touch_locked = 0;   /* 1 = touch disabled; hold Home 2s to unlock */
+
+extern void badge_touch_set_enable(u8 en);
 
 static u32 tony_sleep_timeout_ms(void)
 {
@@ -959,6 +964,11 @@ static void tony_photo_power_tick(void)
     if (!photo_clock_released && clock_unlock("ui_show") == 0) {
         photo_clock_released = 1;
     }
+    /* Auto Lock: disable touch after 10s idle on Home screen (hold Home 2s to unlock). */
+    if (g_tony_autolock_en && !g_tony_touch_locked && idle >= 10000UL) {
+        g_tony_touch_locked = 1;
+        badge_touch_set_enable(0);
+    }
     /* In Always On mode, never dim the backlight; CPU still runs low-power. */
     if (g_tony_sleep_idx == 0) { return; }
     /* Never brighten a deliberately dim setting. Only write on changes. */
@@ -1015,6 +1025,38 @@ static void tony_draw_current_media(void)
 
 extern int badge_volume_preview(void);
 static lv_obj_t *g_volume_label, *g_delete_button;
+
+static void tony_touch_unlock(void)
+{
+    g_tony_touch_locked = 0;
+    photo_resume();
+    badge_touch_set_enable(1);
+    lv_disp_trig_activity(NULL);
+    if (app_audio_get_volume(APP_AUDIO_STATE_WTONE) > 0 &&
+        !app_audio_get_mute_state(APP_AUDIO_STATE_WTONE)) {
+        badge_volume_preview();
+    }
+}
+
+static void tony_autolock_refresh(void)
+{
+    if (g_tlbl_set_lck) {
+        lv_label_set_text(g_tlbl_set_lck, g_tony_autolock_en ? "Lock On" : "Lock");
+    }
+    if (g_tbtn_set_lck) {
+        lv_obj_set_style_bg_color(g_tbtn_set_lck, lv_color_hex(g_tony_autolock_en ? 0x0B2F26 : 0x1E293B), 0);
+        lv_obj_set_style_border_color(g_tbtn_set_lck, lv_color_hex(g_tony_autolock_en ? 0x4ADE80 : 0x475569), 0);
+    }
+}
+
+static void tony_autolock_cb(lv_event_t *e)
+{
+    if (e && !tony_page_ready()) { return; }
+    photo_resume();
+    g_tony_autolock_en ^= 1;
+    if (!g_tony_autolock_en && g_tony_touch_locked) { tony_touch_unlock(); }
+    tony_autolock_refresh();
+}
 
 static void tony_sleep_refresh(void)
 {
@@ -1156,6 +1198,7 @@ static void tony_show_page_raw(tony_page_t p, u8 push_hist)
         tony_volume_update(0);
         tony_ble_refresh();
         tony_sleep_refresh();
+        tony_autolock_refresh();
         lv_scr_load(g_tscr_set);
     } else if (p == TONY_PAGE_POWER) {
         lv_scr_load(g_tscr_pwr);
@@ -1746,14 +1789,16 @@ static void tony_ui_build(void)
     lv_obj_align(g_volume_label, LV_ALIGN_TOP_MID, 0, 7);
     g_tbar_set_vol = tony_mk_bar(vcard, 30, 82, 5, 0xA78BFA);
 
-    /* BLE, Sleep Timeout & OTA row + Power / Back row */
+    /* BLE, Sleep Timeout & OTA row + Auto Lock / Power / Back row */
     g_tbtn_set_ble = tony_mk_tile(g_tscr_set, -64, 144, 58, 32, 0x172554, 0x38BDF8, LV_SYMBOL_BLUETOOTH " On", tony_ble_toggle_cb, NULL);
     g_tlbl_set_ble_btn = lv_obj_get_child(g_tbtn_set_ble, 0);
     g_tbtn_set_slp = tony_mk_tile(g_tscr_set,   0, 144, 62, 32, 0x2E230B, 0xFACC15, "Always", tony_sleep_cb, NULL);
     g_tlbl_set_slp = lv_obj_get_child(g_tbtn_set_slp, 0);
     tony_mk_tile(g_tscr_set,  64, 144, 58, 32, 0x0B2F26, 0x38AE82, LV_SYMBOL_DOWNLOAD " OTA", tony_open_update, NULL);
-    tony_mk_tile(g_tscr_set, -36, 184, 64, 28, 0x3B1219, 0xEF4444, LV_SYMBOL_POWER " Pwr",   tony_menu_btn_cb, (void *)7);
-    tony_mk_tile(g_tscr_set,  36, 184, 64, 28, 0x1E293B, 0x475569, "< Back",                 tony_back_menu_cb, NULL);
+    g_tbtn_set_lck = tony_mk_tile(g_tscr_set, -53, 182, 50, 28, 0x1E293B, 0x475569, "Lock",   tony_autolock_cb, NULL);
+    g_tlbl_set_lck = lv_obj_get_child(g_tbtn_set_lck, 0);
+    tony_mk_tile(g_tscr_set,   0, 182, 48, 28, 0x3B1219, 0xEF4444, "Pwr",   tony_menu_btn_cb, (void *)7);
+    tony_mk_tile(g_tscr_set,  53, 182, 50, 28, 0x1E293B, 0x475569, "Back",  tony_back_menu_cb, NULL);
 
     /* 9. Power screen (Restart + Power Off + Cancel) */
     g_tscr_pwr = tony_mk_scr(0x0A1024, 1, NULL);

@@ -528,7 +528,7 @@ index 28f0935..8b45fd1 100644
  /*GIF decoder library*/
  #define LV_USE_GIF 0
 diff --git a/SDK/apps/common/ui/lvgl_v8/lvgl_main.c b/SDK/apps/common/ui/lvgl_v8/lvgl_main.c
-index 2b1521c..326730e 100644
+index 2b1521c..e07984f 100644
 --- a/SDK/apps/common/ui/lvgl_v8/lvgl_main.c
 +++ b/SDK/apps/common/ui/lvgl_v8/lvgl_main.c
 @@ -46,6 +46,7 @@ static u16 lvgl_timeout_id = 0;
@@ -946,8 +946,8 @@ index 2b1521c..326730e 100644
                  }
 -                os_time_dly(3);   /* ~30 ms poll; CPU mostly idle while locked */
 +                os_time_dly(10);   /* ~100 ms low-power poll while asleep */
-+                continue;
-+            }
+                 continue;
+             }
 +#if defined(CONFIG_BADGE_BOARD_BG02)
 +            /* Respect Settings screen timeout (Always On on Home photo, or 20s/60s/5m). */
 +            u32 idle_ms = lv_disp_get_inactive_time(NULL);
@@ -958,13 +958,13 @@ index 2b1521c..326730e 100644
 +                g_tpage != TONY_PAGE_LIGHT && (g_tpage != TONY_PAGE_PLAY || TG.over) &&
 +                idle_ms >= slp_ms) {
 +                badge_lock_enter();
-                 continue;
-             }
++                continue;
++            }
 +#endif
              /* Not suspended: edge-detect the two hardware buttons for lock control.
               *   - Lock image: Button 1 (back) = suspend; Button 2 (other) = unlock -> menu.
               *   - Menu:       Button 1 (back) = lock (shows the image, the display stays on). */
-@@ -2871,22 +3061,23 @@ static void lvgl_main_task(void *priv)
+@@ -2871,22 +3061,32 @@ static void lvgl_main_task(void *priv)
                  u8 ev = g_badge_btn_ev;
                  if (ev) {
                      g_badge_btn_ev = 0;
@@ -990,13 +990,22 @@ index 2b1521c..326730e 100644
 +                        }
 +                    } else if (ev == 1) {
 +                        /* Do not run another render pass after powering down. */
++                        g_tony_touch_locked = 0;
 +                        badge_lock_enter();
 +                        continue;
++                    } else if (ev == 4) {
++                        /* Home button held 2s: unlock Auto Lock touch screen */
++                        if (g_tony_touch_locked) {
++                            tony_touch_unlock();
++                        }
 +                    } else if (ev == 2) {
-+                        /* Second physical button: Home (Gallery) from anywhere */
-+                        tony_show_page(TONY_PAGE_GALLERY);
++                        /* Second physical button: Home (Gallery) from anywhere (ignored while touch-locked) */
++                        if (!g_tony_touch_locked) {
++                            tony_show_page(TONY_PAGE_GALLERY);
++                        }
 +                    } else if (ev == 3) {
 +                        /* Power button long press (~1.2s): Power menu (Restart / Power Off) */
++                        if (g_tony_touch_locked) { tony_touch_unlock(); }
 +                        if (g_tpage == TONY_PAGE_POWER) {
 +                            bg02_request_power_off();
 +                        } else {
@@ -1004,7 +1013,7 @@ index 2b1521c..326730e 100644
                          }
                      }
                  }
-@@ -2948,6 +3139,7 @@ static void lvgl_main_task(void *priv)
+@@ -2948,6 +3148,7 @@ static void lvgl_main_task(void *priv)
                  if (g_badge_update_active != upd_shown) {
                      upd_shown = g_badge_update_active;
                      if (g_badge_update_active) {
@@ -1012,7 +1021,7 @@ index 2b1521c..326730e 100644
                          lv_obj_set_style_bg_color(g_update_scr, lv_color_hex(0x006000), 0);
                          lv_label_set_text(g_update_lbl, "UPDATING...\ndo not power off");
                          lv_group_remove_all_objs(g_kp_group); g_kp_single = 0;   /* lock: ignore Back */
-@@ -3020,13 +3212,14 @@ static void lvgl_main_task(void *priv)
+@@ -3020,13 +3221,14 @@ static void lvgl_main_task(void *priv)
                  u8 local_count;
                  OS_SR_ALLOC();
                  OS_ENTER_CRITICAL();
@@ -1030,7 +1039,7 @@ index 2b1521c..326730e 100644
                              local_devs[i].type == SCANNER_TYPE_BR ? "[BR]" : "[BLE]",
                              local_devs[i].name,
                              local_devs[i].address[0], local_devs[i].address[1],
-@@ -3041,7 +3234,14 @@ static void lvgl_main_task(void *priv)
+@@ -3041,7 +3243,14 @@ static void lvgl_main_task(void *priv)
                  }
              }
  
@@ -1070,7 +1079,7 @@ index 64508b8..ca6da5c 100644
  }
  #endif
 diff --git a/SDK/apps/common/ui/lvgl_v8/porting/lv_port_indev.c b/SDK/apps/common/ui/lvgl_v8/porting/lv_port_indev.c
-index 8d925de..1da1e5c 100644
+index 8d925de..eec2c47 100644
 --- a/SDK/apps/common/ui/lvgl_v8/porting/lv_port_indev.c
 +++ b/SDK/apps/common/ui/lvgl_v8/porting/lv_port_indev.c
 @@ -140,6 +140,10 @@ void lv_port_indev_init(void)
@@ -1093,7 +1102,22 @@ index 8d925de..1da1e5c 100644
  /* Last classified press: 1 = short, 2 = long, 3 = very long. Set by keypad_read on release,
   * cleared by the main loop once it has acted. */
  volatile u8 g_badge_btn_ev = 0;
-@@ -533,12 +537,14 @@ static void keypad_read(lv_indev_drv_t *indev_drv, lv_indev_data_t *data)
+@@ -525,20 +529,29 @@ static void keypad_read(lv_indev_drv_t *indev_drv, lv_indev_data_t *data)
+      * on release so a long select press cannot also activate a menu item. */
+     {
+         static u8 pressed = NO_KEY;
++        static u8 home_long_fired = 0;
+         static u32 down_ms;
+         static u32 emit;
+         if (kv != NO_KEY && pressed == NO_KEY) {
+             pressed = kv;
++            home_long_fired = 0;
+             down_ms = timer_get_ms();
++        } else if (kv == KEY_AD_NUM0 && pressed == KEY_AD_NUM0 && !home_long_fired &&
++                   (timer_get_ms() - down_ms) >= 2000UL) {
++            /* BG02 Home button held 2s -> unlock Auto Lock immediately */
++            home_long_fired = 1;
++            g_badge_btn_ev = 4;
          } else if (kv == NO_KEY && pressed != NO_KEY) {
              u32 held = timer_get_ms() - down_ms;
              bool focused = indev_keypad && indev_keypad->group && lv_group_get_focused(indev_keypad->group);
@@ -1105,11 +1129,19 @@ index 8d925de..1da1e5c 100644
                      emit = LV_KEY_ENTER;
                  }
 -            } else if (pressed == KEY_AD_NUM1) {
-+            } else if (pressed == KEY_AD_NUM0) {
-+                /* BG02 Home button: press -> Home/Gallery (2) */
++            } else if (pressed == KEY_AD_NUM0 && !home_long_fired) {
++                /* BG02 Home button: short press -> Home/Gallery (2) */
                  g_badge_btn_ev = 2;
                  extern volatile unsigned char g_scanner_detail_active;
                  extern volatile unsigned char g_scanner_retry_req;
+@@ -549,6 +562,7 @@ static void keypad_read(lv_indev_drv_t *indev_drv, lv_indev_data_t *data)
+                 }
+             }
+             pressed = NO_KEY;
++            home_long_fired = 0;
+         }
+         if (emit) {
+             s_last = emit;
 diff --git a/SDK/apps/common/ui/lvgl_v8/src/core/lv_obj.c b/SDK/apps/common/ui/lvgl_v8/src/core/lv_obj.c
 index b51e1b5..0779259 100644
 --- a/SDK/apps/common/ui/lvgl_v8/src/core/lv_obj.c
