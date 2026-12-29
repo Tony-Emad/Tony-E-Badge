@@ -1011,6 +1011,13 @@ static void tony_photo_power_tick(void)
     if (!photo_clock_released && clock_unlock("ui_show") == 0) {
         photo_clock_released = 1;
     }
+    g_badge_idle_slow = 1;
+    /* Slow BLE advertising to 500ms while idle on Home (cuts radio draw ~5x, still connectable). */
+    if (g_ble_want_on && !g_ble_adv_slow && !bt_rcsp_ble_conn_num() && idle >= 5000UL) {
+        extern bool ble_switch_new_adv_interval(u16 adv_interval);
+        ble_switch_new_adv_interval(0x0320);
+        g_ble_adv_slow = 1;
+    }
     /* In Always On mode, never dim the backlight; CPU still runs low-power. */
     if (g_tony_sleep_idx == 0) { return; }
     /* Never brighten a deliberately dim setting. Only write on changes. */
