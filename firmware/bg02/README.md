@@ -11,7 +11,7 @@ Built for BG02 LJ733_MB_V1.5, V35922 layout, 2 MiB flash and chip key 0xB165. Ve
 - **Display, Wake & Touch Polish:** Ping-pong double-buffered DMA JPEG strips overlap CPU decode with SPI transfer. Backlight-synchronized wake and photo swaps eliminate half-old/half-new tearing. Swipe and screen-switch guards (`lv_indev_wait_release` + debounce) prevent accidental taps when opening the shade or swiping photos.
 - **Control Center Shade & Card-Based Settings:** Redesigned pull-down shade with clock, dynamic battery bar, live BLE status (`Linked` / `On` / `Off`), free storage, and 2×2 quick tiles (**BLE On/Off**, Brightness, Settings, OTA). Redesigned Settings with stepped `-`/`+` Brightness and Alert Volume cards (with level bars), BLE toggle, Screen Timeout (`Always` / `20s` / `60s` / `5m`), **Auto Lock** (`Lock` / `Lock On` — locks Home touchscreen after 10s idle with on-screen lock hint and live progress loader while holding the physical Home button 1.5s to unlock), OTA, and Power.
 - **16 Touch Games (4 pages × 4):** Added **Neon Pong**, **Target Rush**, **Core Shield** (360° round-screen defense), **Jump Run** (endless runner with double-jump), **Ice Climber** (Icy Tower-style platform climber), **Laser Tunnel**, **Meteor Blast** (auto-fire space shooter), and **Gravity Flip** alongside the original 8 games; locked game physics to a steady 33 FPS, added smooth continuous finger drag (`LV_EVENT_PRESSING`), wave respawn + angle bounce in Brick Breaker, an in-game exit (`×`) button, and a custom drawn **Gamepad** icon in the Radial Menu.
-- **Audio & Battery Savings:** Crisp 2.2 kHz tone preview plays on every `+`/`-` volume press (note: BG02 `LJ733_MB_V1.5` has a Class-D speaker and no microphone). Configurable screen timeout in Settings (**Always On** default on the Home photo, or `20s` / `60s` / `5m` auto-sleep), 50% default brightness, adaptive idle polling (CPU/LVGL 60–80 ms & touch 50 ms on idle Home; touch 150 ms in sleep), adaptive BLE advertising (`100 ms` active → `500 ms` idle Home → `1000 ms` sleep), automatic soft power-off after 20 min asleep (unplugged & disconnected), plus manual BLE On/Off toggle.
+- **Audio & Battery Savings:** Crisp 2.2 kHz tone preview plays on every `+`/`-` volume press (note: BG02 `LJ733_MB_V1.5` has a Class-D speaker and no microphone). Configurable screen timeout in Settings (**Always On** default on the Home photo, or `20s` / `60s` / `5m` auto-sleep), 50% default brightness, slower idle/sleep polling (CPU 30 ms on idle Home, touch 150 ms in sleep), 500 ms BLE advertising in sleep, automatic soft power-off after 20 min asleep (unplugged & disconnected), plus manual BLE On/Off toggle.
 - **A/B Atomic Flash Storage:** Store up to six uploads in 208 KiB (`0x1A6000..0x1DA000`), allocated in 4 KiB blocks, with an **8 KiB A/B atomic directory** (`0x1A4000` / `0x1A5000`) protected by sequence numbers and CRC32. Writes always target the inactive slot first and verify readback; a power loss or flash write error automatically rolls back to the previous valid index without data loss. Includes explicit **Format** recovery in the Delete screen and BLE `clear` command. Built-in images are protected.
 - **Stack & Memory Hardening:** Reduced stack use in the LVGL task, BLE discovery callback, and config/rendering helpers ([stack review](../../docs/BG02-STACK.md): 45 → 40 linker frame warnings). Checked configuration records, FlashDB key lengths, and RCSP attribute sizes.
 
@@ -19,7 +19,7 @@ Built for BG02 LJ733_MB_V1.5, V35922 layout, 2 MiB flash and chip key 0xB165. Ve
 
 | File                                                             | Target                                     | Size          | SHA-256                                                            |
 | ---------------------------------------------------------------- | ------------------------------------------ | ------------- | ------------------------------------------------------------------ |
-| [`tony-e-badge-bg02-v1.11.1.ufw`](tony-e-badge-bg02-v1.11.1.ufw) | BG02 (`LJ733_MB_V1.5`, `V35922`, `0xB165`) | `1,221,856` B | `02d79cb9b5f0f10c5a55bb7cfca59c0f122827e1420a05a14b245bc8c93aec35` |
+| [`tony-e-badge-bg02-v1.11.1.ufw`](tony-e-badge-bg02-v1.11.1.ufw) | BG02 (`LJ733_MB_V1.5`, `V35922`, `0xB165`) | `1,221,856` B | `40e41a56612349463b8b820e22a362267c74ceb7d7d196ceda852ee254df139d` |
 
 Verify the checksum before flashing:
 
@@ -29,7 +29,7 @@ shasum -a 256 firmware/bg02/tony-e-badge-bg02-v1.11.1.ufw
 
 ### Reference flash layout
 
-- `PRCT`: `0x000000..0x0F9000` (`app.bin` = `989,824` B before packaging)
+- `PRCT`: `0x000000..0x0F9000` (`app.bin` = `989,696` B before packaging)
 - `VM`: `0x0F9000..0x104000` (44 KiB)
 - `MODE`: `0x104000..0x18D000`
 - `RESFS`: `0x18D000..0x1FB000`

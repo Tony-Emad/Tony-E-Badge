@@ -1012,12 +1012,6 @@ static void tony_photo_power_tick(void)
         photo_clock_released = 1;
     }
     g_badge_idle_slow = 1;
-    /* Slow BLE advertising to 500ms while idle on Home (cuts radio draw ~5x, still connectable). */
-    if (g_ble_want_on && !g_ble_adv_slow && !bt_rcsp_ble_conn_num() && idle >= 5000UL) {
-        extern bool ble_switch_new_adv_interval(u16 adv_interval);
-        ble_switch_new_adv_interval(0x0320);
-        g_ble_adv_slow = 1;
-    }
     /* In Always On mode, never dim the backlight; CPU still runs low-power. */
     if (g_tony_sleep_idx == 0) { return; }
     /* Never brighten a deliberately dim setting. Only write on changes. */
@@ -1476,14 +1470,28 @@ static void tony_ui_timer_cb(lv_timer_t *t)
     }
 
     /* Show upload progress overlay if SuperBand is pushing a file */
-    if (g_tony_rx_active && g_tony_rx_expected) {
-        u32 pct = (g_tony_rx_used * 100UL) / g_tony_rx_expected;
-        lv_label_set_text_fmt(g_tlbl_gal_rx, "SuperBand %u%%", (unsigned)pct);
-        lv_obj_clear_flag(g_tlbl_gal_rx, LV_OBJ_FLAG_HIDDEN);
-        return;
-    } else if (!lv_obj_has_flag(g_tlbl_gal_rx, LV_OBJ_FLAG_HIDDEN)) {
-        lv_obj_add_flag(g_tlbl_gal_rx, LV_OBJ_FLAG_HIDDEN);
-        g_tmedia_need_draw = 1;
+    {
+        static int s_last_rx_pct = -1;
+        if (g_tony_rx_active && g_tony_rx_expected) {
+            if ((u32)(timer_get_ms() - g_tony_rx_last_ms) >= 6000UL) {
+                tony_fitpro_rx_abort();
+                s_last_rx_pct = -1;
+                lv_obj_add_flag(g_tlbl_gal_rx, LV_OBJ_FLAG_HIDDEN);
+                g_tmedia_need_draw = 1;
+            } else {
+                int pct = (int)((g_tony_rx_used * 100UL) / g_tony_rx_expected);
+                if (pct != s_last_rx_pct) {
+                    s_last_rx_pct = pct;
+                    lv_label_set_text_fmt(g_tlbl_gal_rx, "SuperBand %d%%", pct);
+                    lv_obj_clear_flag(g_tlbl_gal_rx, LV_OBJ_FLAG_HIDDEN);
+                }
+                return;
+            }
+        } else if (!lv_obj_has_flag(g_tlbl_gal_rx, LV_OBJ_FLAG_HIDDEN)) {
+            s_last_rx_pct = -1;
+            lv_obj_add_flag(g_tlbl_gal_rx, LV_OBJ_FLAG_HIDDEN);
+            g_tmedia_need_draw = 1;
+        }
     }
 
     if (g_tpage == TONY_PAGE_PLAY) {

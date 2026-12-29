@@ -528,7 +528,7 @@ index 28f0935..8b45fd1 100644
  /*GIF decoder library*/
  #define LV_USE_GIF 0
 diff --git a/SDK/apps/common/ui/lvgl_v8/lvgl_main.c b/SDK/apps/common/ui/lvgl_v8/lvgl_main.c
-index 2b1521c..3cb6f6f 100644
+index 2b1521c..77f6b20 100644
 --- a/SDK/apps/common/ui/lvgl_v8/lvgl_main.c
 +++ b/SDK/apps/common/ui/lvgl_v8/lvgl_main.c
 @@ -46,6 +46,7 @@ static u16 lvgl_timeout_id = 0;
@@ -705,29 +705,22 @@ index 2b1521c..3cb6f6f 100644
      extern int lcd_drv_backlight_ctrl(u8 percent);
      lcd_drv_backlight_ctrl(g_bright_pct[g_bright_idx]);   /* restore saved brightness */
  }
-@@ -1535,6 +1601,33 @@ static const lv_img_dsc_t *lock_img_resolve(void)
+@@ -1535,6 +1601,26 @@ static const lv_img_dsc_t *lock_img_resolve(void)
   * opens the menu. The panel is fully powered down (LCD_POWER_DOWN_EN=1 on this badge), so waking
   * needs a full re-init via lcd_reinit_wait_finish(). Heavy LCD ops run from the main loop
   * (not inside an LVGL event callback) — the menu button only sets g_badge_lock_req. */
 +#ifdef CONFIG_BADGE_BOARD_BG02
 +static u8 photo_clock_released;
 +static u8 photo_dimmed;
-+static u8 g_ble_adv_slow;
 +static u32 g_badge_sleep_enter_ms;
 +volatile u8 g_badge_idle_slow;
 +
 +static void photo_resume(void)
 +{
 +    extern int lcd_drv_backlight_ctrl(u8 percent);
-+    extern bool ble_switch_new_adv_interval(u16 adv_interval);
-+    extern u8 bt_rcsp_ble_conn_num(void);
 +    g_badge_idle_slow = 0;
 +    if (photo_clock_released && clock_lock("ui_show", clk_get_max_frequency()) == 0) {
 +        photo_clock_released = 0;
-+    }
-+    if (g_ble_adv_slow && g_ble_want_on && !bt_rcsp_ble_conn_num()) {
-+        ble_switch_new_adv_interval(0x00A0);  /* 100ms fast BLE adv while active */
-+        g_ble_adv_slow = 0;
 +    }
 +    if (photo_dimmed) {
 +        photo_dimmed = 0;
@@ -739,7 +732,7 @@ index 2b1521c..3cb6f6f 100644
  static void badge_lock_enter(void)
  {
      extern int lcd_sleep_ctrl(u8 enter);
-@@ -1544,7 +1637,24 @@ static void badge_lock_enter(void)
+@@ -1544,7 +1630,23 @@ static void badge_lock_enter(void)
      if (g_kp_group) { lv_group_remove_all_objs(g_kp_group); g_kp_single = 0; }  /* keys do nothing on the lock image */
      lv_scr_load(g_lock_scr);      /* parks on the image screen (not drawn — the panel goes to sleep) */
      badge_touch_set_enable(0);    /* stops touch polling (power saving) */
@@ -754,8 +747,7 @@ index 2b1521c..3cb6f6f 100644
 +        g_badge_idle_slow = 1;
 +        g_badge_sleep_enter_ms = timer_get_ms();
 +        if (g_ble_want_on) {
-+            ble_switch_new_adv_interval(0x0640);  /* 1000ms ultra-low-power BLE adv while asleep */
-+            g_ble_adv_slow = 2;
++            ble_switch_new_adv_interval(0x0320);  /* 500ms low-power BLE adv while asleep */
 +        }
 +    }
 +#else
@@ -764,7 +756,7 @@ index 2b1521c..3cb6f6f 100644
  }
  
  static void badge_lock_wake(void)
-@@ -1554,12 +1664,36 @@ static void badge_lock_wake(void)
+@@ -1554,12 +1656,35 @@ static void badge_lock_wake(void)
      extern int lcd_drv_backlight_ctrl(u8 percent);
      extern void badge_touch_set_enable(u8 en);
      printf("lock: wake -> image\n");
@@ -775,7 +767,6 @@ index 2b1521c..3cb6f6f 100644
 +        clock_lock("ui_show", clk_get_max_frequency());
 +        if (g_ble_want_on) {
 +            ble_switch_new_adv_interval(0x00A0);  /* 100ms fast BLE adv while awake */
-+            g_ble_adv_slow = 0;
 +        }
 +        g_badge_idle_slow = 0;
 +        lcd_drv_backlight_ctrl(0);/* ensure backlight stays off during panel power-on */
@@ -801,7 +792,7 @@ index 2b1521c..3cb6f6f 100644
  }
  
  /* Any swipe on the lock image opens the menu. */
-@@ -1747,21 +1881,37 @@ static void bg02_power_cb(lv_event_t *e)
+@@ -1747,21 +1872,37 @@ static void bg02_power_cb(lv_event_t *e)
  }
  
  /* Called by the UI task after LVGL has returned from the input event. */
@@ -846,7 +837,7 @@ index 2b1521c..3cb6f6f 100644
      ble_off();
      if (get_charge_online_flag() || g_badge_adkey_kv != NO_KEY) { return; }
      if (get_vm_ram_storage_enable() || get_vm_ram_storage_in_irq_enable()) {
-@@ -1811,9 +1961,14 @@ static void bg02_power_tick(void)
+@@ -1811,9 +1952,14 @@ static void bg02_power_tick(void)
   * admission with Back in the UI task. Never call LVGL from RCSP. */
  u8 bg02_update_try_begin(void)
  {
@@ -863,7 +854,7 @@ index 2b1521c..3cb6f6f 100644
      local_irq_enable();
      return ready;
  }
-@@ -1894,10 +2049,20 @@ static void update_back_cb(lv_event_t *e)
+@@ -1894,10 +2040,20 @@ static void update_back_cb(lv_event_t *e)
      }
      g_on_update_scr = 0;
  #endif
@@ -884,7 +875,7 @@ index 2b1521c..3cb6f6f 100644
  }
  
  static void settings_open_cb(lv_event_t *e)
-@@ -2573,6 +2738,8 @@ static void badge_menu_build(void)
+@@ -2573,6 +2729,8 @@ static void badge_menu_build(void)
      lv_obj_set_style_bg_color(g_lock_scr, lv_color_black(), 0);
      lv_obj_add_event_cb(g_lock_scr, lock_gesture_cb, LV_EVENT_GESTURE, NULL);
      {
@@ -893,7 +884,7 @@ index 2b1521c..3cb6f6f 100644
          /* Fallback label (created first, only visible if the image fails to render). */
          lv_obj_t *li = lv_label_create(g_lock_scr);
          lv_obj_set_style_text_color(li, lv_color_white(), 0);
-@@ -2592,6 +2759,7 @@ static void badge_menu_build(void)
+@@ -2592,6 +2750,7 @@ static void badge_menu_build(void)
          lv_obj_center(img);
          lv_img_set_zoom(img, zoom);
          lv_obj_add_flag(img, LV_OBJ_FLAG_GESTURE_BUBBLE);
@@ -901,7 +892,7 @@ index 2b1521c..3cb6f6f 100644
      }
  
  #ifdef CONFIG_BADGE_BG02_INPUT_DEBUG
-@@ -2653,6 +2821,9 @@ static void badge_menu_build(void)
+@@ -2653,6 +2812,9 @@ static void badge_menu_build(void)
      }
      kp_set_menu();
  }
@@ -911,7 +902,7 @@ index 2b1521c..3cb6f6f 100644
  #endif
  
  _WEAK_ void jl_gui_init(void)
-@@ -2662,7 +2833,25 @@ _WEAK_ void jl_gui_init(void)
+@@ -2662,7 +2824,25 @@ _WEAK_ void jl_gui_init(void)
       * touch off, so the badge powers on black (no RGB splash). A hardware key wakes it to the
       * lock image; a swipe opens the menu; the menu's "Lock" button returns here. */
      badge_menu_build();
@@ -938,7 +929,7 @@ index 2b1521c..3cb6f6f 100644
      /* DG01 and BG02 boot with the display on. DG01 rationale follows.
       *
       * This board has a single button (PB7) and its wake path has never been exercised on
-@@ -2808,6 +2997,9 @@ static void lvgl_main_task(void *priv)
+@@ -2808,6 +2988,9 @@ static void lvgl_main_task(void *priv)
                  static u8 s_upd_dimmed = 0;
                  u8 chg_now = get_charge_online_flag();
                  u8 upd_session = (g_badge_update_active || g_on_update_scr);
@@ -948,7 +939,7 @@ index 2b1521c..3cb6f6f 100644
                  if (chg_now && !g_charge_last_online) {              /* plug edge */
                      g_charge_waiting = upd_session;
                      if (!g_charge_waiting) {
-@@ -2854,14 +3046,34 @@ static void lvgl_main_task(void *priv)
+@@ -2854,14 +3037,34 @@ static void lvgl_main_task(void *priv)
              }
              /* Lock / screensaver control + hardware buttons. */
              if (g_badge_locked) {
@@ -968,8 +959,8 @@ index 2b1521c..3cb6f6f 100644
 +                }
 +#endif
 +                os_time_dly(10);   /* ~100 ms low-power poll while asleep */
-+                continue;
-+            }
+                 continue;
+             }
 +#if defined(CONFIG_BADGE_BOARD_BG02)
 +            /* Respect Settings screen timeout (Always On on Home photo, or 20s/60s/5m). */
 +            u32 idle_ms = lv_disp_get_inactive_time(NULL);
@@ -980,13 +971,13 @@ index 2b1521c..3cb6f6f 100644
 +                g_tpage != TONY_PAGE_LIGHT && (g_tpage != TONY_PAGE_PLAY || TG.over) &&
 +                idle_ms >= slp_ms) {
 +                badge_lock_enter();
-                 continue;
-             }
++                continue;
++            }
 +#endif
              /* Not suspended: edge-detect the two hardware buttons for lock control.
               *   - Lock image: Button 1 (back) = suspend; Button 2 (other) = unlock -> menu.
               *   - Menu:       Button 1 (back) = lock (shows the image, the display stays on). */
-@@ -2871,22 +3083,35 @@ static void lvgl_main_task(void *priv)
+@@ -2871,22 +3074,35 @@ static void lvgl_main_task(void *priv)
                  u8 ev = g_badge_btn_ev;
                  if (ev) {
                      g_badge_btn_ev = 0;
@@ -1038,7 +1029,7 @@ index 2b1521c..3cb6f6f 100644
                          }
                      }
                  }
-@@ -2948,6 +3173,7 @@ static void lvgl_main_task(void *priv)
+@@ -2948,6 +3164,7 @@ static void lvgl_main_task(void *priv)
                  if (g_badge_update_active != upd_shown) {
                      upd_shown = g_badge_update_active;
                      if (g_badge_update_active) {
@@ -1046,7 +1037,7 @@ index 2b1521c..3cb6f6f 100644
                          lv_obj_set_style_bg_color(g_update_scr, lv_color_hex(0x006000), 0);
                          lv_label_set_text(g_update_lbl, "UPDATING...\ndo not power off");
                          lv_group_remove_all_objs(g_kp_group); g_kp_single = 0;   /* lock: ignore Back */
-@@ -3020,13 +3246,14 @@ static void lvgl_main_task(void *priv)
+@@ -3020,13 +3237,14 @@ static void lvgl_main_task(void *priv)
                  u8 local_count;
                  OS_SR_ALLOC();
                  OS_ENTER_CRITICAL();
@@ -1064,7 +1055,7 @@ index 2b1521c..3cb6f6f 100644
                              local_devs[i].type == SCANNER_TYPE_BR ? "[BR]" : "[BLE]",
                              local_devs[i].name,
                              local_devs[i].address[0], local_devs[i].address[1],
-@@ -3041,7 +3268,17 @@ static void lvgl_main_task(void *priv)
+@@ -3041,7 +3259,17 @@ static void lvgl_main_task(void *priv)
                  }
              }
  
@@ -1073,9 +1064,9 @@ index 2b1521c..3cb6f6f 100644
 +#endif
              lv_timer_handler();
 +#ifdef CONFIG_BADGE_BOARD_BG02
-+            /* Lower idle polling cadence (60-80 ms) when static Home released max clock. */
++            /* Lower idle polling cadence (~30 ms) when static Home released max clock. */
 +            if (photo_clock_released && g_badge_adkey_kv == NO_KEY) {
-+                os_time_dly(g_tony_touch_locked ? 8 : 6);
++                os_time_dly(3);
 +                continue;
 +            }
 +#endif
@@ -1408,23 +1399,18 @@ index b2eff50..8df4ba0 100644
  #endif
  
 diff --git a/SDK/apps/watch/board/br35/board_ac707n_demo/board_ac707n_demo.c b/SDK/apps/watch/board/br35/board_ac707n_demo/board_ac707n_demo.c
-index 0f9f8f4..8edb205 100644
+index 0f9f8f4..e859460 100644
 --- a/SDK/apps/watch/board/br35/board_ac707n_demo/board_ac707n_demo.c
 +++ b/SDK/apps/watch/board/br35/board_ac707n_demo/board_ac707n_demo.c
-@@ -1330,7 +1330,20 @@ static void axs_poll_task(void *priv)
+@@ -1330,7 +1330,15 @@ static void axs_poll_task(void *priv)
              }
  #endif
          }
 +#ifdef CONFIG_BADGE_BOARD_BG02
-+        {
-+            extern volatile u8 g_badge_idle_slow;
-+            if (!g_axs_want) {
-+                os_time_dly(15);    /* ~150 ms while display/touch is asleep */
-+            } else if (g_badge_idle_slow) {
-+                os_time_dly(5);     /* ~50 ms while idle on static Home wallpaper */
-+            } else {
-+                os_time_dly(2);     /* ~20 ms full speed during active UI/games */
-+            }
++        if (!g_axs_want) {
++            os_time_dly(15);    /* ~150 ms while display/touch is asleep */
++        } else {
++            os_time_dly(2);     /* ~20 ms while display is awake */
 +        }
 +#else
          os_time_dly(2);     /* ~20 ms: well inside LVGL's input period, off its timer */

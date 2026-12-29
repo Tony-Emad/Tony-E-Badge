@@ -50,6 +50,7 @@ volatile u8  g_tony_find_active    = 0;  /* 1 = Find equipment triggered by Supe
 volatile u8  g_tony_rx_active      = 0;  /* 1 = FitPro upload currently in progress */
 volatile u32 g_tony_rx_used        = 0;
 volatile u32 g_tony_rx_expected    = 0;
+volatile u32 g_tony_rx_last_ms     = 0;
 volatile u32 g_tony_clock_word     = 0;  /* FitPro packed clock word from 0x12/1 */
 volatile u8  g_tony_dbg_cmd        = 0;  /* 1=ota, 2=reboot, 3=clear, 4=stat, 10..21=page */
 volatile u8  g_tony_cur_page       = 0;
@@ -266,7 +267,9 @@ static int tony_media_reset(void)
 }
 
 /* --- FitPro BLE UART Protocol (7E400002 RX / 7E400003 TX) ---------------- */
-static u8  tf_frame[560];
+/* SuperBand Android/iOS packs up to 4-5 KiB into a single logical 0x1F/1 frame
+ * split across multiple BLE writes; 5120 B prevents silently dropping chunks. */
+static u8  tf_frame[5120];
 static u32 tf_buffered;
 static u8  tf_reply[44];
 static u16 tf_ccc;
@@ -409,6 +412,7 @@ static int tf_handle_frame(u32 size)
         g_tony_rx_active   = 1;
         g_tony_rx_used     = 0;
         g_tony_rx_expected = exp;
+        g_tony_rx_last_ms  = timer_get_ms();
         return tf_ack(1000);
     }
     if (!tf_pending) { return tf_ack(1); }
@@ -482,18 +486,22 @@ static int tf_handle_frame(u32 size)
     return tf_ack(1);
 }
 
+static void tony_fitpro_rx_abort(void)
+{
+    tf_buffered = tf_pending = tf_retries = 0;
+    g_tony_rx_active = 0;
+}
+
 void tony_fitpro_ccc_set(u16 ccc)
 {
     tf_ccc = ccc;
-    if (!ccc) {
-        tf_buffered = tf_pending = tf_retries = 0;
-        g_tony_rx_active = 0;
-    }
+    if (!ccc) { tony_fitpro_rx_abort(); }
 }
 
 void tony_fitpro_rx(const u8 *data, u16 len)
 {
     if (!data || !len) { return; }
+    g_tony_rx_last_ms = timer_get_ms();
     if (tf_buffered + len > sizeof(tf_frame)) {
         tf_buffered = 0;
         return;
