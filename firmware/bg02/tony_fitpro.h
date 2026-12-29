@@ -485,11 +485,9 @@ static void tony_flush_strip(tony_jpg_src_t *s)
     s->strip_y = -1;
 }
 
-static void tony_blur_finish(void)
+static void tony_blur_finish(u16 *tmp)
 {
     /* 2-pass 3x3 box blur + 50% dark frosted tint on 40x40 RGB565 (runs in <1ms, zero extra .bss) */
-    u16 *tmp = (u16 *)lv_mem_alloc(sizeof(g_tony_blur_buf));
-    if (!tmp) { g_tony_blur_valid = 1; return; }
     for (int pass = 0; pass < 2; pass++) {
         for (int y = 0; y < TONY_BLUR_SZ; y++) {
             int y0 = y > 0 ? y - 1 : 0;
@@ -514,7 +512,6 @@ static void tony_blur_finish(void)
         }
         memcpy(g_tony_blur_buf, tmp, sizeof(g_tony_blur_buf));
     }
-    lv_mem_free(tmp);
     g_tony_blur_valid = 1;
 }
 
@@ -572,24 +569,32 @@ static int tony_jpg_out(JDEC *jd, void *bitmap, JRECT *rect)
 
 static int tony_draw_jpeg_common(const u8 *mem_ptr, u32 flash_addr, u32 len, u8 capture_blur)
 {
-    void *pool = lv_mem_alloc(3200);
-    if (!pool) { return -1; }
+    /* Decoding and blurring never overlap. Give each call its own aligned
+     * workspace without putting the JPEG tables on the UI task stack. */
+    typedef struct {
+        JDEC jd;
+        union {
+            u32 pool[800];
+            u16 blur[TONY_BLUR_SZ * TONY_BLUR_SZ];
+        } scratch;
+    } jpeg_workspace_t;
+    jpeg_workspace_t *work = lv_mem_alloc(sizeof(*work));
+    if (!work) { return -1; }
     u16 *strip = (u16 *)lv_mem_alloc(240 * 16 * 2);
-    JDEC jd;
     tony_jpg_src_t src = {
         .mem_ptr = mem_ptr, .flash_addr = flash_addr, .len = len, .pos = 0,
         .strip = strip, .strip_y = -1, .strip_h = 0, .capture_blur = capture_blur
     };
-    JRESULT r = jd_prepare(&jd, tony_jpg_in, pool, 3200, &src);
-    if (r == JDR_OK && (jd.width != 240 || jd.height != 240)) { r = JDR_FMT1; }
+    JRESULT r = jd_prepare(&work->jd, tony_jpg_in, work->scratch.pool, sizeof(work->scratch.pool), &src);
+    if (r == JDR_OK && (work->jd.width != 240 || work->jd.height != 240)) { r = JDR_FMT1; }
     if (r == JDR_OK) {
         wdt_clear();
-        r = jd_decomp(&jd, tony_jpg_out, 0);
+        r = jd_decomp(&work->jd, tony_jpg_out, 0);
         if (r == JDR_OK) { tony_flush_strip(&src); }
-        if (r == JDR_OK && capture_blur) { tony_blur_finish(); }
     }
     if (strip) { lv_mem_free(strip); }
-    lv_mem_free(pool);
+    if (r == JDR_OK && capture_blur) { tony_blur_finish(work->scratch.blur); }
+    lv_mem_free(work);
     return (r == JDR_OK) ? 0 : -1;
 }
 
@@ -677,7 +682,7 @@ u16 tony_dbg_read(u16 offset, u8 *buf, u16 max_len)
 {
     char snap[120];
     int n = snprintf(snap, sizeof(snap),
-        "TONY v1.11.0 BAT=%u%%(%umV) CHG=%u MEDIA=%u/%u FREE=%uK PAGE=%u BLE=%u RX=%u",
+        "TONY v1.11.1 BAT=%u%%(%umV) CHG=%u MEDIA=%u/%u FREE=%uK PAGE=%u BLE=%u RX=%u",
         (unsigned)get_vbat_percent(), (unsigned)get_vbat_value(),
         (unsigned)get_charge_online_flag(),
         (unsigned)g_tony_dir.count, (unsigned)TONY_MAX_ITEMS,

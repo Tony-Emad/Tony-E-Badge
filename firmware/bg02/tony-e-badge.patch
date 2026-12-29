@@ -1,3 +1,138 @@
+diff --git a/SDK/apps/common/flashdb/src/fdb_kvdb.c b/SDK/apps/common/flashdb/src/fdb_kvdb.c
+index 22b9e42..79aa86f 100644
+--- a/SDK/apps/common/flashdb/src/fdb_kvdb.c
++++ b/SDK/apps/common/flashdb/src/fdb_kvdb.c
+@@ -330,9 +330,16 @@ static fdb_err_t read_kv(fdb_kvdb_t db, fdb_kv_t kv)
+         }
+         kv->crc_is_ok = false;
+         return FDB_READ_ERR;
+-    } else if (kv->len > db_sec_size(db) - SECTOR_HDR_DATA_SIZE && kv->len < db_max_size(db)) {
+-        //TODO 扇区连续模式，或者写入长度没有写入完整
+-        FDB_ASSERT(0);
++    } else if (kv->len > db_sec_size(db) - SECTOR_HDR_DATA_SIZE ||
++               kv->addr.start > db_max_size(db) - kv->len ||
++               kv->len < KV_HDR_DATA_SIZE ||
++               FDB_WG_ALIGN(kv_hdr.name_len) > sizeof(kv->name) ||
++               FDB_WG_ALIGN(kv_hdr.name_len) > kv->len - KV_HDR_DATA_SIZE ||
++               kv_hdr.value_len > kv->len - KV_HDR_DATA_SIZE - FDB_WG_ALIGN(kv_hdr.name_len)) {
++        /* A torn record must neither assert nor supply untrusted copy lengths. */
++        kv->crc_is_ok = false;
++        kv->len = KV_HDR_DATA_SIZE;
++        return FDB_READ_ERR;
+     }
+ 
+     /* CRC32 data len(header.name_len + header.value_len + name + value) */
+@@ -536,9 +543,9 @@ static bool find_kv(fdb_kvdb_t db, const char *key, fdb_kv_t kv)
+ #ifdef FDB_KV_USING_CACHE
+     size_t key_len = strlen(key);
+ 
++    if (key_len > FDB_KV_NAME_MAX) { return false; }
+     if (get_kv_from_cache(db, key, key_len, &kv->addr.start)) {
+-        read_kv(db, kv);
+-        return true;
++        return read_kv(db, kv) == FDB_NO_ERR && kv->crc_is_ok;
+     }
+ #endif /* FDB_KV_USING_CACHE */
+ 
+@@ -912,6 +919,9 @@ static fdb_err_t move_kv(fdb_kvdb_t db, fdb_kv_t kv)
+     uint32_t kv_addr;
+     struct kvdb_sec_info sector;
+ 
++    if (kv->name_len > FDB_KV_NAME_MAX || kv->len < KV_HDR_DATA_SIZE) {
++        return FDB_READ_ERR;
++    }
+     /* prepare to delete the current KV */
+     if (kv->status == FDB_KV_WRITE) {
+         del_kv(db, NULL, kv, false);
+diff --git a/SDK/apps/common/third_party_profile/common/custom_cfg.c b/SDK/apps/common/third_party_profile/common/custom_cfg.c
+index ca22241..3b82111 100644
+--- a/SDK/apps/common/third_party_profile/common/custom_cfg.c
++++ b/SDK/apps/common/third_party_profile/common/custom_cfg.c
+@@ -680,7 +680,7 @@ static u32 custom_cfg_item_change_check(u8 type, u8 *new_data, u16 new_data_len,
+ 
+     u32 err = 0;
+ 
+-    if (type > sizeof(cfg_item_attr_tab) / sizeof(cfg_item_attr_tab[0])) {
++    if (type >= sizeof(cfg_item_attr_tab) / sizeof(cfg_item_attr_tab[0])) {
+         err = -2;
+         goto _ERR_RET;
+     }
+@@ -729,52 +729,46 @@ static u32 custom_cfg_item_change_check(u8 type, u8 *new_data, u16 new_data_len,
+ }
+ static u32 custom_cfg_item_write(u8 type, u8 *data, u16 data_len)
+ {
+-    ex_cfg_item_u item_u;
+-    u16 item_len = 0;
+-    ex_cfg_t *p_ex_cfg = NULL;
+-    u32 item_offset = 0;
++    common_cfg_t *item = NULL;
+     u32 exif_addr = exif_info.addr;
+ 
+     u32 err = 0;
+ 
+-    if (type > sizeof(cfg_item_attr_tab) / sizeof(cfg_item_attr_tab[0])) {
++    if (type >= sizeof(cfg_item_attr_tab) / sizeof(cfg_item_attr_tab[0])) {
+         err = -2;
+         goto _ERR_RET;
+     }
+ 
+-    u32 item_data_len = cfg_item_attr_tab[type].data_len;
+-    if (item_data_len < data_len) {
++    const cfg_item_attr_t *attr = &cfg_item_attr_tab[type];
++    if (attr->item_len < sizeof(common_cfg_t) ||
++        attr->data_len > attr->item_len - sizeof(common_cfg_t) ||
++        attr->member_offset + attr->item_len > sizeof(ex_cfg_t) ||
++        data_len > attr->data_len || (data_len && !data)) {
+         err = -1;
+         goto _ERR_RET;
+     }
+ 
+-    item_len = cfg_item_attr_tab[type].item_len;
+-    item_offset = cfg_item_attr_tab[type].member_offset;
+-
+-    vm_read_by_addr((u8 *)&item_u.common_cfg, exif_addr + item_offset, item_len);
+-    if ((0xffff != item_u.common_cfg.crc) && \
+-        (0xffff != item_u.common_cfg.len)) {
+-        err = -3;
++    /* Allocate only this record, not the largest union on every caller's stack.
++     * Per-call ownership keeps simultaneous operations from sharing scratch data. */
++    item = malloc(attr->item_len);
++    if (!item) {
++        err = -4;
+         goto _ERR_RET;
+     }
+-#if 0
+-    vm_read_by_addr((u8 *)&item_u.common_cfg, exif_addr + item_offset, item_len);
+-
+-    if ((item_u.common_cfg.len == new_data_len) && \
+-        (0 == memcmp((u8 *)&item_u.common_cfg.data, new_data, new_data_len))) {
+-        *write_flag = 0;
+-    } else {
+-        *write_flag = 1;
++    u32 addr = exif_addr + attr->member_offset;
++    vm_read_by_addr((u8 *)item, addr, attr->item_len);
++    if (item->crc != 0xffff && item->len != 0xffff) {
++        err = -3;
++        goto _ERR_RET;
+     }
+-#else
+-    memset((u8 *)&item_u.common_cfg.data, 0x00, item_data_len);
+-    memcpy((u8 *)&item_u.common_cfg.data, data, data_len);
+-    item_u.common_cfg.len = data_len;
+-    item_u.common_cfg.crc = crc16((u8 *)&item_u.common_cfg.data, data_len);
+-    vm_write_by_addr((u8 *)&item_u.common_cfg, exif_addr + item_offset, item_len);
+-#endif
++    memset(item->data, 0, attr->data_len);
++    if (data_len) { memcpy(item->data, data, data_len); }
++    item->len = data_len;
++    item->crc = crc16(item->data, data_len);
++    vm_write_by_addr((u8 *)item, addr, attr->item_len);
+ 
+ _ERR_RET:
++    if (item) { free(item); }
+     cfg_printf(">>>write item:%x err:%x\n", type, err);
+     return err;
+ }
 diff --git a/SDK/apps/common/third_party_profile/jieli/rcsp/adv/ble_rcsp_adv.c b/SDK/apps/common/third_party_profile/jieli/rcsp/adv/ble_rcsp_adv.c
 index f19256e..a85563f 100644
 --- a/SDK/apps/common/third_party_profile/jieli/rcsp/adv/ble_rcsp_adv.c
@@ -131,6 +266,90 @@ index 96cef74..962264a 100644
      default:
          break;
      }
+diff --git a/SDK/apps/common/third_party_profile/jieli/rcsp/server/functions/rcsp_setting_opt/rcsp_adv_bluetooth.c b/SDK/apps/common/third_party_profile/jieli/rcsp/server/functions/rcsp_setting_opt/rcsp_adv_bluetooth.c
+index f6107cf..b5652d5 100644
+--- a/SDK/apps/common/third_party_profile/jieli/rcsp/server/functions/rcsp_setting_opt/rcsp_adv_bluetooth.c
++++ b/SDK/apps/common/third_party_profile/jieli/rcsp/server/functions/rcsp_setting_opt/rcsp_adv_bluetooth.c
+@@ -37,22 +37,18 @@
+ extern int get_bt_tws_connect_status();
+ 
+ static u8 adv_setting_result = 0;
+-static u8 adv_set_deal_one_attr(u8 *buf, u8 size, u8 offset)
++static u16 adv_set_deal_one_attr(u8 *buf, u16 size, u16 offset)
+ {
+-    u8 rlen = buf[offset];
+-    if ((offset + rlen + 1) > (size - offset)) {
+-        rcsp_printf("\n\ndeal attr end!\n\n");
+-        return rlen;
+-    }
++    u16 rlen = buf[offset];
++    if (rlen == 0 || rlen >= size - offset) { return 0; }
+     u8 type = buf[offset + 1];
+     u8 *pbuf = &buf[offset + 2];
+     u8 dlen = rlen - 1;
+     adv_setting_result = 0;
+ 
+     RCSP_SETTING_OPT *setting_opt_hdl = get_rcsp_setting_opt_hdl(type);
+-    if (setting_opt_hdl) {
+-        adv_setting_result = set_setting_extra_handle(setting_opt_hdl, pbuf, &dlen);
+-    }
++    if (!setting_opt_hdl) { return 0; }
++    adv_setting_result = set_setting_extra_handle(setting_opt_hdl, pbuf, &dlen);
+     if (!adv_setting_result) {
+         set_rcsp_opt_setting(setting_opt_hdl, NULL);
+     }
+@@ -64,9 +60,14 @@ static u32 JL_opcode_set_adv_info(void *priv, u8 OpCode, u8 OpCode_SN, u8 *data,
+ {
+     rcsp_printf("JL_opcode_set_adv_info:\n");
+     rcsp_printf_buf(data, len);
+-    u8 offset = 0;
++    u16 offset = 0;
+     while (offset < len) {
+-        offset += adv_set_deal_one_attr(data, len, offset);
++        u16 used = adv_set_deal_one_attr(data, len, offset);
++        if (!used) {
++            return JL_CMD_response_send(OpCode, JL_PRO_STATUS_PARAM_ERR, OpCode_SN,
++                                        NULL, 0, ble_con_handle, spp_remote_addr);
++        }
++        offset += used;
+     }
+     u8 ret = 0;
+     if (adv_setting_result) {
+@@ -87,17 +88,16 @@ static u8 rcsp_adv_get_and_fill_adv_info(u8 *buf, u16 max_len, u8 offset, u8 typ
+ {
+     u8 *adv_data = NULL;
+     RCSP_SETTING_OPT *setting_opt_hdl = get_rcsp_setting_opt_hdl(type);
++    if (!setting_opt_hdl) { return 0; }
+     u8 size = get_setting_extra_handle(setting_opt_hdl, &adv_data, NULL);
+-    if (size && adv_data) {
+-        size = add_one_attr(buf, max_len, offset, type, (void *)adv_data, size);
+-    }
+-    return size;
++    if (!size || !adv_data || offset + 2u + size > max_len) { return 0; }
++    return add_one_attr(buf, max_len, offset, type, adv_data, size);
+ }
+ 
+ extern void bt_adv_get_bat(u8 *buf);
+ static u32 JL_opcode_get_adv_info(void *priv, u8 OpCode, u8 OpCode_SN, u8 *data, u16 len, u16 ble_con_handle, u8 *spp_remote_addr)
+ {
+-    u8 buf[256];
++    u8 buf[255]; /* The response cursor and add_one_attr use u8. */
+     u8 offset = 0;
+ 
+     u32 ret = 0;
+@@ -188,6 +188,12 @@ u8 adv_info_device_request(u8 *buf, u16 len)
+ 
+ int JL_rcsp_adv_cmd_resp(void *priv, u8 OpCode, u8 OpCode_SN, u8 *data, u16 len, u16 ble_con_handle, u8 *spp_remote_addr)
+ {
++    if ((OpCode == JL_OPCODE_SET_ADV && (!data || len < 2)) ||
++        (OpCode == JL_OPCODE_GET_ADV && (!data || len < 4)) ||
++        (OpCode == JL_OPCODE_ADV_NOTIFY_SETTING && (!data || !len))) {
++        JL_CMD_response_send(OpCode, JL_PRO_STATUS_PARAM_ERR, OpCode_SN, NULL, 0, ble_con_handle, spp_remote_addr);
++        return 0;
++    }
+     rcsp_printf("JL_rcsp_adv_cmd_resp\n");
+     switch (OpCode) {
+     case JL_OPCODE_SET_ADV:
 diff --git a/SDK/apps/common/third_party_profile/multi_protocol_main.c b/SDK/apps/common/third_party_profile/multi_protocol_main.c
 index 03ab351..75314c8 100644
 --- a/SDK/apps/common/third_party_profile/multi_protocol_main.c
@@ -284,10 +503,22 @@ index fdf9cb1..0e31e27 100644
  
  #endif /* LOCK_WALLPAPER_H */
 diff --git a/SDK/apps/common/ui/lvgl_v8/lv_conf.h b/SDK/apps/common/ui/lvgl_v8/lv_conf.h
-index 28f0935..eedd6b9 100644
+index 28f0935..8b45fd1 100644
 --- a/SDK/apps/common/ui/lvgl_v8/lv_conf.h
 +++ b/SDK/apps/common/ui/lvgl_v8/lv_conf.h
-@@ -651,7 +651,7 @@ extern unsigned int timer_get_ms(void);
+@@ -644,14 +644,19 @@ extern unsigned int timer_get_ms(void);
+ #define LV_USE_BMP 0
+ 
+ /*JieLi's HW JPEG decoder library*/
++#if defined(CONFIG_BADGE_BOARD_BG02) && defined(CONFIG_BADGE_MENU)
++/* Tony renders JPEG strips via TJpgDec. LVGL only receives raw RGB565. */
++#define LV_USE_JLJPEG 0
++#else
+ #define LV_USE_JLJPEG 1
++#endif
+ 
+ // 整行 MCU 块进行绘制
+ #define LV_USE_JLJPEG_LINE_DRAW_ENABLE 1
  
  /* JPG + split JPG decoder library.
   * Split JPG is a custom format optimized for embedded systems. */
@@ -862,6 +1093,206 @@ index 8d925de..1da1e5c 100644
                  g_badge_btn_ev = 2;
                  extern volatile unsigned char g_scanner_detail_active;
                  extern volatile unsigned char g_scanner_retry_req;
+diff --git a/SDK/apps/common/ui/lvgl_v8/src/core/lv_obj.c b/SDK/apps/common/ui/lvgl_v8/src/core/lv_obj.c
+index b51e1b5..0779259 100644
+--- a/SDK/apps/common/ui/lvgl_v8/src/core/lv_obj.c
++++ b/SDK/apps/common/ui/lvgl_v8/src/core/lv_obj.c
+@@ -65,8 +65,15 @@
+  **********************/
+ static void lv_obj_constructor(const lv_obj_class_t *class_p, lv_obj_t *obj);
+ static void lv_obj_destructor(const lv_obj_class_t *class_p, lv_obj_t *obj);
++/* Keep drawing scratch out of nested non-draw events on BG02. */
++#ifdef CONFIG_BADGE_BOARD_BG02
++__attribute__((noinline))
++#endif
+ static void lv_obj_draw(lv_event_t *e);
+ static void lv_obj_event(const lv_obj_class_t *class_p, lv_event_t *e);
++#ifdef CONFIG_BADGE_BOARD_BG02
++__attribute__((noinline))
++#endif
+ static void draw_scrollbar(lv_obj_t *obj, lv_draw_ctx_t *draw_ctx);
+ static lv_res_t scrollbar_init_draw_dsc(lv_obj_t *obj, lv_draw_rect_dsc_t *dsc);
+ static bool obj_valid_child(const lv_obj_t *parent, const lv_obj_t *obj_to_find);
+@@ -592,9 +599,16 @@ static void lv_obj_draw(lv_event_t *e)
+ #if LV_DRAW_COMPLEX
+         if (clip_corner) {
+             lv_draw_mask_radius_param_t *mp = lv_mem_buf_get(sizeof(lv_draw_mask_radius_param_t));
++            if (!mp) {
++                lv_event_send(obj, LV_EVENT_DRAW_PART_END, &part_dsc);
++                return;
++            }
+             lv_draw_mask_radius_init(mp, &obj->coords, draw_dsc.radius, false);
+             /*Add the mask and use `obj+8` as custom id. Don't use `obj` directly because it might be used by the user*/
+-            lv_draw_mask_add(mp, obj + 8);
++            if (lv_draw_mask_add(mp, obj + 8) == LV_MASK_ID_INV) {
++                lv_draw_mask_free_param(mp);
++                lv_mem_buf_release(mp);
++            }
+ 
+             if (bg_img_src) {
+                 draw_dsc.bg_opa = LV_OPA_TRANSP;
+@@ -924,6 +938,10 @@ static void lv_obj_set_state(lv_obj_t *obj, lv_state_t new_state)
+     }
+ 
+     _lv_obj_style_transition_dsc_t *ts = lv_mem_buf_get(sizeof(_lv_obj_style_transition_dsc_t) * STYLE_TRANSITION_MAX);
++    if (!ts) {
++        lv_obj_refresh_style(obj, LV_PART_ANY, LV_STYLE_PROP_ANY);
++        return;
++    }
+     lv_memset_00(ts, sizeof(_lv_obj_style_transition_dsc_t) * STYLE_TRANSITION_MAX);
+     uint32_t tsi = 0;
+     uint32_t i;
+diff --git a/SDK/apps/common/ui/lvgl_v8/src/draw/lv_draw_label.c b/SDK/apps/common/ui/lvgl_v8/src/draw/lv_draw_label.c
+index 7102606..14f25a5 100644
+--- a/SDK/apps/common/ui/lvgl_v8/src/draw/lv_draw_label.c
++++ b/SDK/apps/common/ui/lvgl_v8/src/draw/lv_draw_label.c
+@@ -42,6 +42,17 @@ typedef uint8_t cmd_state_t;
+ 
+ static uint8_t hex_char_to_num(char hex);
+ 
++#ifdef CONFIG_BADGE_BOARD_BG02
++__attribute__((noinline))
++#endif
++static void draw_selection_bg(lv_draw_ctx_t *ctx, lv_color_t color, const lv_area_t *coords)
++{
++    lv_draw_rect_dsc_t rect;
++    lv_draw_rect_dsc_init(&rect);
++    rect.bg_color = color;
++    lv_draw_rect(ctx, &rect, coords);
++}
++
+ /**********************
+  *  STATIC VARIABLES
+  **********************/
+@@ -218,9 +229,6 @@ void LV_ATTRIBUTE_FAST_MEM lv_draw_label(lv_draw_ctx_t *draw_ctx, const lv_draw_
+     lv_color_t color = lv_color_black();
+     int32_t letter_w;
+ 
+-    lv_draw_rect_dsc_t draw_dsc_sel;
+-    lv_draw_rect_dsc_init(&draw_dsc_sel);
+-    draw_dsc_sel.bg_color = dsc->sel_bg_color;
+ 
+     int32_t pos_x_start = pos.x;
+     /*Write out all lines*/
+@@ -320,7 +328,7 @@ void LV_ATTRIBUTE_FAST_MEM lv_draw_label(lv_draw_ctx_t *draw_ctx, const lv_draw_
+                     sel_coords.y1 = pos.y;
+                     sel_coords.x2 = pos.x + letter_w + dsc->letter_space - 1;
+                     sel_coords.y2 = pos.y + line_height - 1;
+-                    lv_draw_rect(draw_ctx, &draw_dsc_sel, &sel_coords);
++                    draw_selection_bg(draw_ctx, dsc->sel_bg_color, &sel_coords);
+                     color = dsc->sel_color;
+                 }
+             }
+diff --git a/SDK/apps/common/ui/lvgl_v8/src/draw/sw/lv_draw_sw_img.c b/SDK/apps/common/ui/lvgl_v8/src/draw/sw/lv_draw_sw_img.c
+index 62882df..4c5569d 100644
+--- a/SDK/apps/common/ui/lvgl_v8/src/draw/sw/lv_draw_sw_img.c
++++ b/SDK/apps/common/ui/lvgl_v8/src/draw/sw/lv_draw_sw_img.c
+@@ -114,6 +114,7 @@ void LV_ATTRIBUTE_FAST_MEM lv_draw_sw_img_decoded(struct _lv_draw_ctx_t *draw_ct
+         lv_coord_t blend_w = lv_area_get_width(&blend_area);
+ 
+         uint32_t max_buf_size = MAX_BUF_SIZE;
++        if (blend_w <= 0 || blend_h <= 0 || (uint32_t)blend_w > max_buf_size) { return; }
+         uint32_t blend_size = lv_area_get_size(&blend_area);
+         uint32_t buf_h;
+         uint32_t buf_w = blend_w;
+@@ -128,7 +129,12 @@ void LV_ATTRIBUTE_FAST_MEM lv_draw_sw_img_decoded(struct _lv_draw_ctx_t *draw_ct
+         uint32_t buf_size = buf_w * buf_h;
+ 
+         lv_color_t *rgb_buf = lv_mem_buf_get(buf_size * sizeof(lv_color_t));
++        if (!rgb_buf) { return; }
+         lv_opa_t *mask_buf = lv_mem_buf_get(buf_size);
++        if (!mask_buf) {
++            lv_mem_buf_release(rgb_buf);
++            return;
++        }
+         blend_dsc.mask_buf = mask_buf;
+         blend_dsc.mask_area = &blend_area;
+         blend_dsc.mask_res = LV_DRAW_MASK_RES_CHANGED;
+diff --git a/SDK/apps/common/ui/lvgl_v8/src/draw/sw/lv_draw_sw_line.c b/SDK/apps/common/ui/lvgl_v8/src/draw/sw/lv_draw_sw_line.c
+index a0a53ce..b928c94 100644
+--- a/SDK/apps/common/ui/lvgl_v8/src/draw/sw/lv_draw_sw_line.c
++++ b/SDK/apps/common/ui/lvgl_v8/src/draw/sw/lv_draw_sw_line.c
+@@ -185,6 +185,7 @@ static void LV_ATTRIBUTE_FAST_MEM draw_line_hor(struct _lv_draw_ctx_t *draw_ctx,
+         }
+ 
+         lv_opa_t *mask_buf = lv_mem_buf_get(blend_area_w);
++        if (!mask_buf) { return; }
+         blend_dsc.mask_buf = mask_buf;
+         blend_dsc.mask_area = &blend_area;
+         int32_t h;
+@@ -269,6 +270,7 @@ static void LV_ATTRIBUTE_FAST_MEM draw_line_ver(struct _lv_draw_ctx_t *draw_ctx,
+         blend_area.y2 = blend_area.y1;
+ 
+         lv_opa_t *mask_buf = lv_mem_buf_get(draw_area_w);
++        if (!mask_buf) { return; }
+         blend_dsc.mask_buf = mask_buf;
+         blend_dsc.mask_area = &blend_area;
+ 
+@@ -411,6 +413,7 @@ static void LV_ATTRIBUTE_FAST_MEM draw_line_skew(struct _lv_draw_ctx_t *draw_ctx
+     uint32_t hor_res = (uint32_t)lv_disp_get_hor_res(_lv_refr_get_disp_refreshing());
+     size_t mask_buf_size = LV_MIN(lv_area_get_size(&blend_area), hor_res);
+     lv_opa_t *mask_buf = lv_mem_buf_get(mask_buf_size);
++    if (!mask_buf) { goto remove_line_masks; }
+ 
+     lv_coord_t y2 = blend_area.y2;
+     blend_area.y2 = blend_area.y1;
+@@ -456,6 +459,7 @@ static void LV_ATTRIBUTE_FAST_MEM draw_line_skew(struct _lv_draw_ctx_t *draw_ctx
+ 
+     lv_mem_buf_release(mask_buf);
+ 
++remove_line_masks:
+     lv_draw_mask_free_param(&mask_left_param);
+     lv_draw_mask_free_param(&mask_right_param);
+     if (mask_top_id != LV_MASK_ID_INV) {
+diff --git a/SDK/apps/common/ui/lvgl_v8/src/draw/sw/lv_draw_sw_rect.c b/SDK/apps/common/ui/lvgl_v8/src/draw/sw/lv_draw_sw_rect.c
+index e1735d7..75ca45c 100644
+--- a/SDK/apps/common/ui/lvgl_v8/src/draw/sw/lv_draw_sw_rect.c
++++ b/SDK/apps/common/ui/lvgl_v8/src/draw/sw/lv_draw_sw_rect.c
+@@ -170,6 +170,7 @@ static void draw_bg(lv_draw_ctx_t *draw_ctx, const lv_draw_rect_dsc_t *dsc, cons
+     lv_draw_mask_radius_param_t mask_rout_param;
+     if (rout > 0 || mask_any) {
+         mask_buf = lv_mem_buf_get(clipped_w);
++        if (!mask_buf) { return; }
+         lv_draw_mask_radius_init(&mask_rout_param, &bg_coords, rout, false);
+         mask_rout_id = lv_draw_mask_add(&mask_rout_param, NULL);
+     }
+@@ -356,7 +357,7 @@ bg_clean_up:
+     if (mask_buf) {
+         lv_mem_buf_release(mask_buf);
+     }
+-    if (mask_rout_id != LV_MASK_ID_INV) {
++    if (rout > 0 || mask_any) {
+         lv_draw_mask_remove_id(mask_rout_id);
+         lv_draw_mask_free_param(&mask_rout_param);
+     }
+@@ -1336,7 +1337,8 @@ void draw_border_generic(lv_draw_ctx_t *draw_ctx, const lv_area_t *outer_area, c
+ 
+     lv_draw_sw_blend_dsc_t blend_dsc;
+     lv_memset_00(&blend_dsc, sizeof(blend_dsc));
+-    blend_dsc.mask_buf = lv_mem_buf_get(draw_area_w);;
++    blend_dsc.mask_buf = lv_mem_buf_get(draw_area_w);
++    if (!blend_dsc.mask_buf) { return; }
+ 
+     /*Create mask for the outer area*/
+     int16_t mask_rout_id = LV_MASK_ID_INV;
+@@ -1392,7 +1394,7 @@ void draw_border_generic(lv_draw_ctx_t *draw_ctx, const lv_area_t *outer_area, c
+ 
+         lv_draw_mask_free_param(&mask_rin_param);
+         lv_draw_mask_remove_id(mask_rin_id);
+-        if (mask_rout_id != LV_MASK_ID_INV) {
++        if (rout > 0) {
+             lv_draw_mask_free_param(&mask_rout_param);
+             lv_draw_mask_remove_id(mask_rout_id);
+         }
+@@ -1536,7 +1538,7 @@ void draw_border_generic(lv_draw_ctx_t *draw_ctx, const lv_area_t *outer_area, c
+ 
+     lv_draw_mask_free_param(&mask_rin_param);
+     lv_draw_mask_remove_id(mask_rin_id);
+-    lv_draw_mask_free_param(&mask_rout_param);
++    if (rout > 0) { lv_draw_mask_free_param(&mask_rout_param); }
+     lv_draw_mask_remove_id(mask_rout_id);
+     lv_mem_buf_release(blend_dsc.mask_buf);
+ 
 diff --git a/SDK/apps/common/ui/lvgl_v8/src/extra/libs/sjpg/tjpgdcnf.h b/SDK/apps/common/ui/lvgl_v8/src/extra/libs/sjpg/tjpgdcnf.h
 index 6d425e6..cd107db 100644
 --- a/SDK/apps/common/ui/lvgl_v8/src/extra/libs/sjpg/tjpgdcnf.h
@@ -875,6 +1306,20 @@ index 6d425e6..cd107db 100644
  /* Specifies output pixel format.
  /  0: RGB888 (24-bit/pix)
  /  1: RGB565 (16-bit/pix)
+diff --git a/SDK/apps/common/ui/lvgl_v8/src/extra/lv_extra.c b/SDK/apps/common/ui/lvgl_v8/src/extra/lv_extra.c
+index b2eff50..8df4ba0 100644
+--- a/SDK/apps/common/ui/lvgl_v8/src/extra/lv_extra.c
++++ b/SDK/apps/common/ui/lvgl_v8/src/extra/lv_extra.c
+@@ -84,7 +84,8 @@ void lv_extra_init(void)
+     lv_jlhw_jpeg_init();
+ #endif
+ 
+-#if LV_USE_SJPG
++/* Keep TJpgDec compiled for the direct gallery renderer. */
++#if LV_USE_SJPG && !(defined(CONFIG_BADGE_BOARD_BG02) && defined(CONFIG_BADGE_MENU))
+     lv_split_jpeg_init();
+ #endif
+ 
 diff --git a/SDK/audio/interface/player/key_tone_player.c b/SDK/audio/interface/player/key_tone_player.c
 index dcf1910..0541929 100644
 --- a/SDK/audio/interface/player/key_tone_player.c
