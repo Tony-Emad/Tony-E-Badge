@@ -943,25 +943,24 @@ static void tony_photo_pressed(lv_event_t *e)
 static void tony_photo_power_tick(void)
 {
     u32 idle = lv_disp_get_inactive_time(NULL);
-    int is_static_ui = (g_tpage == TONY_PAGE_MENU || g_tpage == TONY_PAGE_SHADE ||
-                        g_tpage == TONY_PAGE_SETTINGS || g_tpage == TONY_PAGE_GAMES ||
-                        g_tpage == TONY_PAGE_DELETE || g_tpage == TONY_PAGE_POWER);
     int is_still_photo = (g_tpage == TONY_PAGE_GALLERY && tony_gallery_owns_panel() &&
                           (g_tgallery_idx < TONY_BUILTIN_WP_COUNT ||
                            (g_tgallery_idx < TONY_BUILTIN_WP_COUNT + g_tony_dir.count &&
                             g_tony_dir.items[g_tgallery_idx - TONY_BUILTIN_WP_COUNT].kind == 2)));
-    if ((!is_still_photo && !is_static_ui) ||
+    /* Keep interactive UI screens (Menu, Shade, Settings, Games) at full CPU speed
+     * so every tap feels instant; release max CPU clock only on idle Home still photos. */
+    if (!is_still_photo ||
         g_tmedia_need_draw || g_tony_rx_active || g_tony_media_dirty ||
         g_tony_find_active || g_tony_dbg_cmd || g_on_update_scr || g_badge_update_active ||
-        idle < 1500) {
+        idle < 3000) {
         photo_resume();
         return;
     }
     if (!photo_clock_released && clock_unlock("ui_show") == 0) {
         photo_clock_released = 1;
     }
-    /* In Always On mode on Home photo, keep full chosen brightness while CPU stays low-power. */
-    if (g_tony_sleep_idx == 0 && g_tpage == TONY_PAGE_GALLERY) { return; }
+    /* In Always On mode, never dim the backlight; CPU still runs low-power. */
+    if (g_tony_sleep_idx == 0) { return; }
     /* Never brighten a deliberately dim setting. Only write on changes. */
     u8 cap = idle >= 10000 ? 10 : (idle >= 4000 ? 30 : 100);
     u8 level = g_bright_pct[g_bright_idx];
