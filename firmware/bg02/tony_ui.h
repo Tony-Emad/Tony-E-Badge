@@ -64,7 +64,8 @@ static lv_obj_t *g_tbtn_shade_ble, *g_tlbl_shade_ble_btn;
 static lv_obj_t *g_tbtn_set_ble, *g_tlbl_set_ble_btn;
 static lv_obj_t *g_tbtn_set_slp, *g_tlbl_set_slp;
 static lv_obj_t *g_tbtn_set_lck, *g_tlbl_set_lck, *g_tlbl_set_hdr;
-static lv_obj_t *g_tlock_card, *g_tlbl_lock_ttl, *g_tlbl_lock_sub, *g_tbar_lock;
+static lv_obj_t *g_tlock_card, *g_tlock_ring, *g_tlock_shackle, *g_tlock_body;
+static lv_obj_t *g_tlbl_lock_ttl, *g_tlbl_lock_sub, *g_tbar_lock;
 static lv_obj_t *g_tlbl_set_br, *g_tbar_set_br, *g_tbar_set_vol;
 static u8 g_tony_sleep_idx = 0; /* 0=Always On, 1=20s, 2=60s, 3=5m */
 static u8 g_tony_autolock_en = 0;    /* 1 = auto-lock touch on Home after 10s */
@@ -943,12 +944,15 @@ int tony_gallery_owns_panel(void)
            (!g_tlock_card || lv_obj_has_flag(g_tlock_card, LV_OBJ_FLAG_HIDDEN));
 }
 
-static void tony_lock_card_set(u32 bd, u32 tcol, const char *ttl, const char *sub, int bw, u32 hide_delay_ms)
+static void tony_lock_card_set(u32 col, const char *ttl, const char *sub, int bw, u32 hide_delay_ms)
 {
     if (!g_tlock_card) { return; }
     photo_resume();
-    lv_obj_set_style_border_color(g_tlock_card, lv_color_hex(bd), 0);
-    lv_obj_set_style_text_color(g_tlbl_lock_ttl, lv_color_hex(tcol), 0);
+    lv_color_t c = lv_color_hex(col);
+    lv_obj_set_style_border_color(g_tlock_ring, c, 0);
+    lv_obj_set_style_border_color(g_tlock_shackle, c, 0);
+    lv_obj_set_style_bg_color(g_tlock_body, c, 0);
+    lv_obj_set_style_text_color(g_tlbl_lock_ttl, c, 0);
     lv_label_set_text(g_tlbl_lock_ttl, ttl);
     lv_label_set_text(g_tlbl_lock_sub, sub);
     if (bw < 0) { bw = 0; }
@@ -970,7 +974,7 @@ static void tony_lock_card_hide(u8 redraw)
 
 static void tony_lock_show_hint(void)
 {
-    tony_lock_card_set(0xFACC15, 0xFACC15, "LOCKED", "Hold Home 1.5s", 0, 2400UL);
+    tony_lock_card_set(0xFACC15, "Screen Locked", "Hold Home 1.5s", 0, 2400UL);
 }
 
 static void tony_photo_pressed(lv_event_t *e)
@@ -1070,7 +1074,7 @@ static void tony_touch_unlock(void)
     g_tlock_holding = 0;
     photo_resume();
     lv_disp_trig_activity(NULL);
-    tony_lock_card_set(0x4ADE80, 0x4ADE80, "UNLOCKED", "Touch Ready", 136, 650UL);
+    tony_lock_card_set(0x4ADE80, "Unlocked", "Touch Ready", 136, 650UL);
     if (app_audio_get_volume(APP_AUDIO_STATE_WTONE) > 0 &&
         !app_audio_get_mute_state(APP_AUDIO_STATE_WTONE)) {
         badge_volume_preview();
@@ -1510,7 +1514,7 @@ static void tony_ui_timer_cb(lv_timer_t *t)
                 int bw = (int)(((u32)hold * 136UL) / 1500UL);
                 if (bw < 6) { bw = 6; }
                 if (!g_tlock_holding) {
-                    tony_lock_card_set(0x4ADE80, 0x4ADE80, "UNLOCKING...", "Hold Home 1.5s", bw, 0);
+                    tony_lock_card_set(0x4ADE80, "Unlocking...", "Keep Holding Home", bw, 0);
                     g_tlock_holding = 1;
                 } else {
                     photo_resume();
@@ -1660,18 +1664,61 @@ static void tony_ui_build(void)
     lv_obj_align(g_tlbl_gal_rx, LV_ALIGN_BOTTOM_MID, 0, -24);
     lv_obj_add_flag(g_tlbl_gal_rx, LV_OBJ_FLAG_HIDDEN);
 
-    /* Auto Lock hint & hold-to-unlock progress card (centered on Home) */
-    g_tlock_card = tony_mk_card(g_tscr_gal, 86, 168, 66);
-    lv_obj_clear_flag(g_tlock_card, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_style_bg_opa(g_tlock_card, LV_OPA_90, 0);
-    lv_obj_set_style_border_width(g_tlock_card, 2, 0);
-    lv_obj_set_style_border_color(g_tlock_card, lv_color_hex(0xFACC15), 0);
+    /* Full-screen frosted-glass Auto Lock overlay with padlock badge & progress loader */
+    g_tlock_card = lv_obj_create(g_tscr_gal);
+    lv_obj_set_size(g_tlock_card, 240, 240);
+    lv_obj_center(g_tlock_card);
+    lv_obj_clear_flag(g_tlock_card, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_bg_color(g_tlock_card, lv_color_hex(0x070D1F), 0);
+    lv_obj_set_style_border_width(g_tlock_card, 0, 0);
+    lv_obj_set_style_radius(g_tlock_card, 0, 0);
+    lv_obj_set_style_pad_all(g_tlock_card, 0, 0);
+    tony_mk_blur_bg(g_tlock_card);
+
+    g_tlock_ring = lv_obj_create(g_tlock_card);
+    lv_obj_set_size(g_tlock_ring, 56, 56);
+    lv_obj_align(g_tlock_ring, LV_ALIGN_TOP_MID, 0, 38);
+    lv_obj_clear_flag(g_tlock_ring, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_radius(g_tlock_ring, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(g_tlock_ring, lv_color_hex(0x0F172A), 0);
+    lv_obj_set_style_bg_opa(g_tlock_ring, LV_OPA_80, 0);
+    lv_obj_set_style_border_width(g_tlock_ring, 2, 0);
+    lv_obj_set_style_border_color(g_tlock_ring, lv_color_hex(0xFACC15), 0);
+    lv_obj_set_style_pad_all(g_tlock_ring, 0, 0);
+
+    g_tlock_shackle = lv_obj_create(g_tlock_ring);
+    lv_obj_set_size(g_tlock_shackle, 14, 14);
+    lv_obj_align(g_tlock_shackle, LV_ALIGN_CENTER, 0, -6);
+    lv_obj_clear_flag(g_tlock_shackle, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_bg_opa(g_tlock_shackle, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(g_tlock_shackle, 3, 0);
+    lv_obj_set_style_border_color(g_tlock_shackle, lv_color_hex(0xFACC15), 0);
+    lv_obj_set_style_radius(g_tlock_shackle, 7, 0);
+
+    g_tlock_body = lv_obj_create(g_tlock_ring);
+    lv_obj_set_size(g_tlock_body, 22, 16);
+    lv_obj_align(g_tlock_body, LV_ALIGN_CENTER, 0, 6);
+    lv_obj_clear_flag(g_tlock_body, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_bg_color(g_tlock_body, lv_color_hex(0xFACC15), 0);
+    lv_obj_set_style_border_width(g_tlock_body, 0, 0);
+    lv_obj_set_style_radius(g_tlock_body, 4, 0);
+    lv_obj_set_style_pad_all(g_tlock_body, 0, 0);
+    {
+        lv_obj_t *kh = lv_obj_create(g_tlock_body);
+        lv_obj_set_size(kh, 4, 6);
+        lv_obj_center(kh);
+        lv_obj_clear_flag(kh, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_style_bg_color(kh, lv_color_hex(0x0F172A), 0);
+        lv_obj_set_style_border_width(kh, 0, 0);
+        lv_obj_set_style_radius(kh, 2, 0);
+    }
+
     g_tlbl_lock_ttl = lv_label_create(g_tlock_card);
-    lv_obj_align(g_tlbl_lock_ttl, LV_ALIGN_TOP_MID, 0, 7);
+    lv_obj_align(g_tlbl_lock_ttl, LV_ALIGN_TOP_MID, 0, 108);
     g_tlbl_lock_sub = lv_label_create(g_tlock_card);
-    lv_obj_set_style_text_color(g_tlbl_lock_sub, lv_color_hex(0xCBD5E1), 0);
-    lv_obj_align(g_tlbl_lock_sub, LV_ALIGN_TOP_MID, 0, 26);
-    g_tbar_lock = tony_mk_bar(g_tlock_card, 48, 136, 7, 0x4ADE80);
+    lv_obj_set_style_text_color(g_tlbl_lock_sub, lv_color_hex(0xE2E8F0), 0);
+    lv_obj_align(g_tlbl_lock_sub, LV_ALIGN_TOP_MID, 0, 130);
+    g_tbar_lock = tony_mk_bar(g_tlock_card, 160, 136, 8, 0x4ADE80);
     lv_obj_set_width(g_tbar_lock, 0);
     lv_obj_add_flag(g_tlock_card, LV_OBJ_FLAG_HIDDEN);
 
