@@ -62,7 +62,15 @@ static lv_obj_t *g_tlbl_gal_rx, *g_tlbl_menu_clk, *g_tlbl_shade_clk, *g_tlbl_sha
 static lv_obj_t *g_tlbl_shade_bat, *g_tlbl_shade_ble, *g_tlbl_shade_br, *g_tbar_shade_bat;
 static lv_obj_t *g_tbtn_shade_ble, *g_tlbl_shade_ble_btn;
 static lv_obj_t *g_tbtn_set_ble, *g_tlbl_set_ble_btn;
+static lv_obj_t *g_tbtn_set_slp, *g_tlbl_set_slp;
 static lv_obj_t *g_tlbl_set_br, *g_tbar_set_br, *g_tbar_set_vol;
+static u8 g_tony_sleep_idx = 0; /* 0=Always On, 1=20s, 2=60s, 3=5m */
+
+static u32 tony_sleep_timeout_ms(void)
+{
+    static const u32 ms[4] = { 0UL, 20000UL, 60000UL, 300000UL };
+    return ms[g_tony_sleep_idx & 3];
+}
 static lv_obj_t *g_tlbl_del_info, *g_tlbl_games_hdr, *g_tlbl_games_more;
 static lv_obj_t *g_tbtn_games[4], *g_tlbl_games[4];
 static lv_obj_t *g_tplay_score, *g_tplay_aux, *g_tplay_over;
@@ -952,6 +960,8 @@ static void tony_photo_power_tick(void)
     if (!photo_clock_released && clock_unlock("ui_show") == 0) {
         photo_clock_released = 1;
     }
+    /* In Always On mode on Home photo, keep full chosen brightness while CPU stays low-power. */
+    if (g_tony_sleep_idx == 0 && g_tpage == TONY_PAGE_GALLERY) { return; }
     /* Never brighten a deliberately dim setting. Only write on changes. */
     u8 cap = idle >= 10000 ? 10 : (idle >= 4000 ? 30 : 100);
     u8 level = g_bright_pct[g_bright_idx];
@@ -1006,6 +1016,25 @@ static void tony_draw_current_media(void)
 
 extern int badge_volume_preview(void);
 static lv_obj_t *g_volume_label, *g_delete_button;
+
+static void tony_sleep_refresh(void)
+{
+    static const char *const lbl[4] = { "Always", "20s", "60s", "5m" };
+    if (g_tlbl_set_slp) { lv_label_set_text(g_tlbl_set_slp, lbl[g_tony_sleep_idx & 3]); }
+    if (g_tbtn_set_slp) {
+        u8 a = (g_tony_sleep_idx == 0);
+        lv_obj_set_style_bg_color(g_tbtn_set_slp, lv_color_hex(a ? 0x2E230B : 0x172554), 0);
+        lv_obj_set_style_border_color(g_tbtn_set_slp, lv_color_hex(a ? 0xFACC15 : 0x38BDF8), 0);
+    }
+}
+
+static void tony_sleep_cb(lv_event_t *e)
+{
+    if (e && !tony_page_ready()) { return; }
+    photo_resume();
+    g_tony_sleep_idx = (u8)((g_tony_sleep_idx + 1) & 3);
+    tony_sleep_refresh();
+}
 
 static void tony_brightness_refresh(void)
 {
@@ -1078,6 +1107,7 @@ static void tony_show_page_raw(tony_page_t p, u8 push_hist)
     tony_dbg_log("PAGE -> %u", (unsigned)p);
     g_tavi_cursor = 12;
     g_tslide_ms = timer_get_ms();
+
     if (p == TONY_PAGE_GALLERY || p == TONY_PAGE_SLIDESHOW) {
         lv_scr_load(g_tscr_gal);
         if (g_tony_rx_active) { g_tmedia_need_draw = 1; return; }
@@ -1126,6 +1156,7 @@ static void tony_show_page_raw(tony_page_t p, u8 push_hist)
         tony_brightness_refresh();
         tony_volume_update(0);
         tony_ble_refresh();
+        tony_sleep_refresh();
         lv_scr_load(g_tscr_set);
     } else if (p == TONY_PAGE_POWER) {
         lv_scr_load(g_tscr_pwr);
@@ -1411,22 +1442,8 @@ static lv_obj_t *tony_mk_blur_bg(lv_obj_t *parent)
     return img;
 }
 
-static lv_obj_t *tony_mk_pill(lv_obj_t *parent, int y, int w, int h, u32 bg, const char *txt, lv_event_cb_t cb, void *ud)
-{
-    lv_obj_t *b = lv_btn_create(parent);
-    lv_obj_set_size(b, w, h);
-    lv_obj_align(b, LV_ALIGN_TOP_MID, 0, y);
-    lv_obj_set_style_bg_color(b, lv_color_hex(bg), 0);
-    lv_obj_set_style_radius(b, h / 2, 0);
-    lv_obj_set_style_shadow_width(b, 0, 0);
-    lv_obj_set_style_outline_width(b, 0, 0);
-    lv_obj_add_flag(b, LV_OBJ_FLAG_GESTURE_BUBBLE);
-    if (cb) { lv_obj_add_event_cb(b, cb, LV_EVENT_SHORT_CLICKED, ud); }
-    lv_obj_t *l = lv_label_create(b);
-    lv_label_set_text(l, txt);
-    lv_obj_center(l);
-    return b;
-}
+#define tony_mk_pill(parent, y, w, h, bg, txt, cb, ud) \
+    tony_mk_tile((parent), 0, (y), (w), (h), (bg), (bg), (txt), (cb), (ud))
 
 static lv_obj_t *tony_mk_tile(lv_obj_t *parent, int x_off, int y, int w, int h, u32 bg, u32 border, const char *txt, lv_event_cb_t cb, void *ud)
 {
@@ -1503,17 +1520,24 @@ static lv_obj_t *tony_mk_step_btn(lv_obj_t *parent, lv_align_t align, int x_off,
     return b;
 }
 
+static lv_obj_t *tony_mk_scr(u32 bg, int blur, lv_event_cb_t gest)
+{
+    lv_obj_t *s = lv_obj_create(NULL);
+    lv_obj_clear_flag(s, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_style_bg_color(s, lv_color_hex(bg), 0);
+    if (gest) { lv_obj_add_event_cb(s, gest, LV_EVENT_GESTURE, NULL); }
+    if (blur) { tony_mk_blur_bg(s); }
+    return s;
+}
+
 static void tony_ui_build(void)
 {
     tony_media_init();
 
     /* 1. Gallery / Home screen (solid opaque black so LVGL never flushes uninitialized snow) */
-    g_tscr_gal = lv_obj_create(NULL);
-    lv_obj_clear_flag(g_tscr_gal, LV_OBJ_FLAG_SCROLLABLE);
+    g_tscr_gal = tony_mk_scr(0x000000, 0, tony_gal_gesture_cb);
     lv_obj_set_style_bg_opa(g_tscr_gal, LV_OPA_COVER, 0);
-    lv_obj_set_style_bg_color(g_tscr_gal, lv_color_black(), 0);
     lv_obj_add_event_cb(g_tscr_gal, tony_photo_pressed, LV_EVENT_PRESSED, NULL);
-    lv_obj_add_event_cb(g_tscr_gal, tony_gal_gesture_cb, LV_EVENT_GESTURE, NULL);
     lv_obj_add_event_cb(g_tscr_gal, tony_gal_tap_cb, LV_EVENT_SHORT_CLICKED, NULL);
     g_tlbl_gal_rx = lv_label_create(g_tscr_gal);
     lv_obj_set_style_text_color(g_tlbl_gal_rx, lv_color_white(), 0);
@@ -1525,11 +1549,7 @@ static void tony_ui_build(void)
     lv_obj_add_flag(g_tlbl_gal_rx, LV_OBJ_FLAG_HIDDEN);
 
     /* 2. Radial Menu screen (frosted blurred wallpaper backdrop + 8 circular icons, swipe right = Back) */
-    g_tscr_menu = lv_obj_create(NULL);
-    lv_obj_clear_flag(g_tscr_menu, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_set_style_bg_color(g_tscr_menu, lv_color_hex(0x0A1024), 0);
-    lv_obj_add_event_cb(g_tscr_menu, tony_back_gesture_cb, LV_EVENT_GESTURE, NULL);
-    tony_mk_blur_bg(g_tscr_menu);
+    g_tscr_menu = tony_mk_scr(0x0A1024, 1, tony_back_gesture_cb);
     lv_obj_t *ctr = lv_btn_create(g_tscr_menu);
     lv_obj_set_size(ctr, 84, 84);
     lv_obj_center(ctr);
@@ -1590,11 +1610,7 @@ static void tony_ui_build(void)
     }
 
     /* 3. Pull-Down Status / Control Shade (Control Center layout) */
-    g_tscr_shade = lv_obj_create(NULL);
-    lv_obj_clear_flag(g_tscr_shade, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_set_style_bg_color(g_tscr_shade, lv_color_hex(0x070D1F), 0);
-    lv_obj_add_event_cb(g_tscr_shade, tony_shade_cb, LV_EVENT_GESTURE, NULL);
-    tony_mk_blur_bg(g_tscr_shade);
+    g_tscr_shade = tony_mk_scr(0x070D1F, 1, tony_shade_cb);
     {
         lv_obj_t *bar = lv_obj_create(g_tscr_shade);
         lv_obj_set_size(bar, 34, 4);
@@ -1627,12 +1643,8 @@ static void tony_ui_build(void)
     tony_mk_tile(g_tscr_shade,  46, 154, 84, 34, 0x0B2F26, 0x38AE82, LV_SYMBOL_DOWNLOAD " OTA",   tony_open_update, NULL);
     tony_mk_tile(g_tscr_shade,   0, 196, 92, 26, 0x1E293B, 0x475569, LV_SYMBOL_UP " Close",       tony_shade_cb, NULL);
 
-    /* 4. Games Menu (3 pages x 4 games, swipe right = Back) */
-    g_tscr_games = lv_obj_create(NULL);
-    lv_obj_clear_flag(g_tscr_games, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_set_style_bg_color(g_tscr_games, lv_color_hex(0x0A1024), 0);
-    lv_obj_add_event_cb(g_tscr_games, tony_back_gesture_cb, LV_EVENT_GESTURE, NULL);
-    tony_mk_blur_bg(g_tscr_games);
+    /* 4. Games Menu (4 pages x 4 games, swipe right = Back) */
+    g_tscr_games = tony_mk_scr(0x0A1024, 1, tony_back_gesture_cb);
     g_tlbl_games_hdr = lv_label_create(g_tscr_games);
     lv_obj_set_style_text_color(g_tlbl_games_hdr, lv_color_hex(0xF472B6), 0);
     lv_obj_align(g_tlbl_games_hdr, LV_ALIGN_TOP_MID, 0, 16);
@@ -1702,10 +1714,7 @@ static void tony_ui_build(void)
     lv_obj_add_event_cb(g_tscr_light, tony_light_tap_cb, LV_EVENT_SHORT_CLICKED, NULL);
 
     /* 7. Delete screen */
-    g_tscr_del = lv_obj_create(NULL);
-    lv_obj_clear_flag(g_tscr_del, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_set_style_bg_color(g_tscr_del, lv_color_hex(0x0A1024), 0);
-    tony_mk_blur_bg(g_tscr_del);
+    g_tscr_del = tony_mk_scr(0x0A1024, 1, NULL);
     g_tlbl_del_info = lv_label_create(g_tscr_del);
     lv_obj_set_style_text_color(g_tlbl_del_info, lv_color_white(), 0);
     lv_obj_set_style_text_align(g_tlbl_del_info, LV_TEXT_ALIGN_CENTER, 0);
@@ -1714,11 +1723,7 @@ static void tony_ui_build(void)
     tony_mk_pill(g_tscr_del, 154, 136, 34, 0x334155, "Cancel", tony_back_menu_cb, NULL);
 
     /* 8. Settings screen (Round Card Layout, swipe right = Back) */
-    g_tscr_set = lv_obj_create(NULL);
-    lv_obj_clear_flag(g_tscr_set, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_set_style_bg_color(g_tscr_set, lv_color_hex(0x070D1F), 0);
-    lv_obj_add_event_cb(g_tscr_set, tony_back_gesture_cb, LV_EVENT_GESTURE, NULL);
-    tony_mk_blur_bg(g_tscr_set);
+    g_tscr_set = tony_mk_scr(0x070D1F, 1, tony_back_gesture_cb);
     lv_obj_t *sh = lv_label_create(g_tscr_set);
     lv_obj_set_style_text_color(sh, lv_color_hex(0x7DD3FC), 0);
     lv_label_set_text(sh, LV_SYMBOL_SETTINGS " Settings");
@@ -1742,18 +1747,17 @@ static void tony_ui_build(void)
     lv_obj_align(g_volume_label, LV_ALIGN_TOP_MID, 0, 7);
     g_tbar_set_vol = tony_mk_bar(vcard, 30, 82, 5, 0xA78BFA);
 
-    /* BLE, OTA & Power action row + Back pill */
-    g_tbtn_set_ble = tony_mk_tile(g_tscr_set, -64, 144, 58, 34, 0x172554, 0x38BDF8, LV_SYMBOL_BLUETOOTH " On", tony_ble_toggle_cb, NULL);
+    /* BLE, Sleep Timeout & OTA row + Power / Back row */
+    g_tbtn_set_ble = tony_mk_tile(g_tscr_set, -64, 144, 58, 32, 0x172554, 0x38BDF8, LV_SYMBOL_BLUETOOTH " On", tony_ble_toggle_cb, NULL);
     g_tlbl_set_ble_btn = lv_obj_get_child(g_tbtn_set_ble, 0);
-    tony_mk_tile(g_tscr_set,   0, 144, 58, 34, 0x0B2F26, 0x38AE82, LV_SYMBOL_DOWNLOAD " OTA", tony_open_update, NULL);
-    tony_mk_tile(g_tscr_set,  64, 144, 58, 34, 0x3B1219, 0xEF4444, LV_SYMBOL_POWER " Pwr",    tony_menu_btn_cb, (void *)7);
-    tony_mk_tile(g_tscr_set,   0, 188, 104, 30, 0x1E293B, 0x475569, LV_SYMBOL_LEFT " Back",   tony_back_menu_cb, NULL);
+    g_tbtn_set_slp = tony_mk_tile(g_tscr_set,   0, 144, 62, 32, 0x2E230B, 0xFACC15, "Always", tony_sleep_cb, NULL);
+    g_tlbl_set_slp = lv_obj_get_child(g_tbtn_set_slp, 0);
+    tony_mk_tile(g_tscr_set,  64, 144, 58, 32, 0x0B2F26, 0x38AE82, LV_SYMBOL_DOWNLOAD " OTA", tony_open_update, NULL);
+    tony_mk_tile(g_tscr_set, -36, 184, 64, 28, 0x3B1219, 0xEF4444, LV_SYMBOL_POWER " Pwr",   tony_menu_btn_cb, (void *)7);
+    tony_mk_tile(g_tscr_set,  36, 184, 64, 28, 0x1E293B, 0x475569, "< Back",                 tony_back_menu_cb, NULL);
 
     /* 9. Power screen (Restart + Power Off + Cancel) */
-    g_tscr_pwr = lv_obj_create(NULL);
-    lv_obj_clear_flag(g_tscr_pwr, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_set_style_bg_color(g_tscr_pwr, lv_color_hex(0x0A1024), 0);
-    tony_mk_blur_bg(g_tscr_pwr);
+    g_tscr_pwr = tony_mk_scr(0x0A1024, 1, NULL);
     lv_obj_t *ph = lv_label_create(g_tscr_pwr);
     lv_obj_set_style_text_color(ph, lv_color_white(), 0);
     lv_label_set_text(ph, "Power");

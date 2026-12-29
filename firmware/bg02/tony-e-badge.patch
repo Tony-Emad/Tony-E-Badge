@@ -528,7 +528,7 @@ index 28f0935..8b45fd1 100644
  /*GIF decoder library*/
  #define LV_USE_GIF 0
 diff --git a/SDK/apps/common/ui/lvgl_v8/lvgl_main.c b/SDK/apps/common/ui/lvgl_v8/lvgl_main.c
-index 2b1521c..9e0c806 100644
+index 2b1521c..326730e 100644
 --- a/SDK/apps/common/ui/lvgl_v8/lvgl_main.c
 +++ b/SDK/apps/common/ui/lvgl_v8/lvgl_main.c
 @@ -46,6 +46,7 @@ static u16 lvgl_timeout_id = 0;
@@ -933,7 +933,7 @@ index 2b1521c..9e0c806 100644
                  if (chg_now && !g_charge_last_online) {              /* plug edge */
                      g_charge_waiting = upd_session;
                      if (!g_charge_waiting) {
-@@ -2854,14 +3031,26 @@ static void lvgl_main_task(void *priv)
+@@ -2854,14 +3031,27 @@ static void lvgl_main_task(void *priv)
              }
              /* Lock / screensaver control + hardware buttons. */
              if (g_badge_locked) {
@@ -949,13 +949,14 @@ index 2b1521c..9e0c806 100644
 +                continue;
 +            }
 +#if defined(CONFIG_BADGE_BOARD_BG02)
-+            /* Keep active games and intentional continuous display modes awake. */
++            /* Respect Settings screen timeout (Always On on Home photo, or 20s/60s/5m). */
 +            u32 idle_ms = lv_disp_get_inactive_time(NULL);
-+            if (!g_on_update_scr && !g_badge_update_active && !g_tony_rx_active && !g_tony_find_active &&
++            u32 slp_ms = tony_sleep_timeout_ms();
++            if (slp_ms > 0 && !g_on_update_scr && !g_badge_update_active && !g_tony_rx_active && !g_tony_find_active &&
 +                !g_tony_media_dirty && !g_tony_dbg_cmd &&
 +                g_tpage != TONY_PAGE_SLIDESHOW && g_tpage != TONY_PAGE_FLASHLIGHT &&
 +                g_tpage != TONY_PAGE_LIGHT && (g_tpage != TONY_PAGE_PLAY || TG.over) &&
-+                idle_ms >= 20000UL) {
++                idle_ms >= slp_ms) {
 +                badge_lock_enter();
                  continue;
              }
@@ -963,7 +964,7 @@ index 2b1521c..9e0c806 100644
              /* Not suspended: edge-detect the two hardware buttons for lock control.
               *   - Lock image: Button 1 (back) = suspend; Button 2 (other) = unlock -> menu.
               *   - Menu:       Button 1 (back) = lock (shows the image, the display stays on). */
-@@ -2871,22 +3060,23 @@ static void lvgl_main_task(void *priv)
+@@ -2871,22 +3061,23 @@ static void lvgl_main_task(void *priv)
                  u8 ev = g_badge_btn_ev;
                  if (ev) {
                      g_badge_btn_ev = 0;
@@ -1003,7 +1004,7 @@ index 2b1521c..9e0c806 100644
                          }
                      }
                  }
-@@ -2948,6 +3138,7 @@ static void lvgl_main_task(void *priv)
+@@ -2948,6 +3139,7 @@ static void lvgl_main_task(void *priv)
                  if (g_badge_update_active != upd_shown) {
                      upd_shown = g_badge_update_active;
                      if (g_badge_update_active) {
@@ -1011,7 +1012,7 @@ index 2b1521c..9e0c806 100644
                          lv_obj_set_style_bg_color(g_update_scr, lv_color_hex(0x006000), 0);
                          lv_label_set_text(g_update_lbl, "UPDATING...\ndo not power off");
                          lv_group_remove_all_objs(g_kp_group); g_kp_single = 0;   /* lock: ignore Back */
-@@ -3020,13 +3211,14 @@ static void lvgl_main_task(void *priv)
+@@ -3020,13 +3212,14 @@ static void lvgl_main_task(void *priv)
                  u8 local_count;
                  OS_SR_ALLOC();
                  OS_ENTER_CRITICAL();
@@ -1029,7 +1030,7 @@ index 2b1521c..9e0c806 100644
                              local_devs[i].type == SCANNER_TYPE_BR ? "[BR]" : "[BLE]",
                              local_devs[i].name,
                              local_devs[i].address[0], local_devs[i].address[1],
-@@ -3041,7 +3233,14 @@ static void lvgl_main_task(void *priv)
+@@ -3041,7 +3234,14 @@ static void lvgl_main_task(void *priv)
                  }
              }
  
