@@ -589,7 +589,9 @@ static void tony_show_page_raw(tony_page_t p, u8 push_hist)
         u32 idx = (u32)g_tgallery_idx - TONY_BUILTIN_WP_COUNT;
         lv_obj_add_flag(g_delete_button, LV_OBJ_FLAG_HIDDEN);
         if (!media_ready || media_readonly) {
-            lv_label_set_text(g_tlbl_del_info, "Storage error");
+            lv_label_set_text(g_tlbl_del_info, "Storage needs format\nReset media index?");
+            lv_label_set_text(lv_obj_get_child(g_delete_button, 0), "Format");
+            lv_obj_clear_flag(g_delete_button, LV_OBJ_FLAG_HIDDEN);
         } else if (idx >= g_tony_dir.count) {
             lv_label_set_text_fmt(g_tlbl_del_info, "Built-in image\nSwipe to your photo\n%u/6 stored", (unsigned)g_tony_dir.count);
         } else {
@@ -597,6 +599,7 @@ static void tony_show_page_raw(tony_page_t p, u8 push_hist)
             lv_label_set_text_fmt(g_tlbl_del_info, "Delete %s %u?\n%u KiB | %u/6 stored",
                 it->kind == 2 ? "photo" : "video", (unsigned)(idx + 1),
                 (unsigned)(it->alloc / 1024), (unsigned)g_tony_dir.count);
+            lv_label_set_text(lv_obj_get_child(g_delete_button, 0), "Delete");
             lv_obj_clear_flag(g_delete_button, LV_OBJ_FLAG_HIDDEN);
         }
         lv_scr_load(g_tscr_del);
@@ -618,6 +621,7 @@ static void tony_show_page_raw(tony_page_t p, u8 push_hist)
 static void tony_open_update(lv_event_t *e)
 {
     /* Switch cleanly from SuperBand BLE mode to DonutCatDev's verified RCSP OTA Update mode */
+    if (badge_ble_battery_gate()) { return; }
     g_tony_superband_mode = 0;
     ble_off();
     update_open_cb(e);
@@ -686,6 +690,15 @@ static void tony_game_more_cb(lv_event_t *e) { (void)e; g_tgames_page ^= 1; tony
 static void tony_del_ok_cb(lv_event_t *e)
 {
     (void)e;
+    if (!media_ready || media_readonly) {
+        if (tony_media_reset() < 0) {
+            lv_label_set_text(g_tlbl_del_info, "Format failed\nStorage busy or error");
+            return;
+        }
+        g_tgallery_idx = 0;
+        tony_show_page(TONY_PAGE_GALLERY);
+        return;
+    }
     if (g_tony_dir.count && g_tgallery_idx >= TONY_BUILTIN_WP_COUNT) {
         u32 up_idx = (u32)(g_tgallery_idx - TONY_BUILTIN_WP_COUNT);
         if (tony_media_delete(up_idx, 0) < 0) {
@@ -723,7 +736,11 @@ static void tony_ui_timer_cb(lv_timer_t *t)
             cpu_reset();
             return;
         } else if (cmd == 3) {
-            if (tony_media_delete(0, 1) < 0) { return; }
+            if (tony_media_reset() < 0) {
+                tony_dbg_log("ERR: clear failed (busy or flash error)");
+                return;
+            }
+            tony_dbg_log("OK: media cleared");
             g_tgallery_idx = 0;
             tony_show_page(TONY_PAGE_GALLERY);
             return;

@@ -13,13 +13,13 @@ Built for BG02 LJ733_MB_V1.5, V35922 layout, 2 MiB flash and chip key 0xB165. **
 - Added bounded scanner formatting and stopped decoding on failed media reads. Gallery refreshes no longer send a black background over direct JPEG output. AVI playback uses frame timing when available.
 - Still photos release the maximum UI clock request after 1.5 seconds. Brightness is capped at 30% after 4 seconds and 10% after 10 seconds. Touch restores the selected brightness. Sleep remains at 20 seconds.
 - Settings adjusts alert volume and previews a short tone. Volume resets on reboot. Speaker output, frame rate and battery life need hardware verification.
-- Store up to six uploads in 212 KiB, allocated in 4 KiB blocks. The shade shows the largest available contiguous upload. Full storage rejects new files. Select a photo or video and use the trash icon to free its space. Built-in images are protected. Power loss during directory writes can still lose the index.
+- Store up to six uploads in 208 KiB (`0x1A6000..0x1DA000`), allocated in 4 KiB blocks, with an **8 KiB A/B atomic directory** (`0x1A4000` / `0x1A5000`) protected by sequence numbers and CRC32. Writes always target the inactive slot first and verify readback; a power loss or flash write error automatically rolls back to the previous valid index without data loss. The shade shows the largest available contiguous upload. Full storage rejects new files. Select a photo or video and use the trash icon to free its space (or Format/reset if factory data is present, also available via BLE `clear`). Built-in images are protected.
 
 ## Prebuilt Firmware Download
 
 | File | Target | Size | SHA-256 |
 |---|---|---|---|
-| [`tony-e-badge-bg02-v1.11.1.ufw`](tony-e-badge-bg02-v1.11.1.ufw) | BG02 (`LJ733_MB_V1.5`, `V35922`, `0xB165`) | `1,213,664` B | `b78989651657a9f9e0ea15ff2f8222879475ff1c22093e244f74ba30bf9a3667` |
+| [`tony-e-badge-bg02-v1.11.1.ufw`](tony-e-badge-bg02-v1.11.1.ufw) | BG02 (`LJ733_MB_V1.5`, `V35922`, `0xB165`) | `1,213,664` B | `a138e87be2f051984a2e11e5cda73765bdd4ce26572e8920aa062f5d38239bed` |
 
 Verify the checksum before flashing:
 
@@ -28,11 +28,11 @@ shasum -a 256 firmware/bg02/tony-e-badge-bg02-v1.11.1.ufw
 ```
 
 ### Reference flash layout
-- `PRCT`: `0x000000..0x0F9000` (`app.bin` = `980,544` B before packaging)
+- `PRCT`: `0x000000..0x0F9000` (`app.bin` = `980,896` B before packaging)
 - `VM`: `0x0F9000..0x104000` (44 KiB)
 - `MODE`: `0x104000..0x18D000`
 - `RESFS`: `0x18D000..0x1FB000`
-  - Tony E-Badge media store: `0x1A4000..0x1DA000` (4 KiB directory and 212 KiB for up to 6 photos/videos)
+  - Tony E-Badge media store: `0x1A4000..0x1DA000` (8 KiB A/B atomic rollback directory at `0x1A4000`/`0x1A5000` and 208 KiB for up to 6 photos/videos)
   - RCSP OTA loader staging: `0x1DB000..0x1FB000` (**strictly preserved**, 120+ KiB)
 - `EXIF / BTIF`: `0x1FD000..0x200000` (untouched)
 

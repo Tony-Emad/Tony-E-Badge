@@ -6,24 +6,26 @@
  *   0x0F9000..0x104000  VM                    — NEVER touched here
  *   0x104000..0x18D000  MODE                  — NEVER touched here
  *   0x18D000..0x1A4000  Stock RESFS header    — NEVER touched here
- *   0x1A4000..0x1A5000  Tony Media Directory  (4 KiB, 1 sector)
- *   0x1A5000..0x1DA000  Tony Media Storage    (212 KiB, 53 sectors)
+ *   0x1A4000..0x1A6000  Tony Media Dir A/B    (8 KiB, 2 atomic rollback sectors)
+ *   0x1A6000..0x1DA000  Tony Media Storage    (208 KiB, 52 sectors)
  *   0x1DB000..0x1FB000  OTA Loader Staging    — STRICTLY PRESERVED (120+ KiB)
  *   0x1FD000..0x200000  EXIF / BTIF / key_mac — NEVER touched here
  */
 #ifndef TONY_FITPRO_H
 #define TONY_FITPRO_H
 
+#include <stddef.h>
 #include <stdint.h>
 #include <string.h>
 #include "src/extra/libs/sjpg/tjpgd.h"
 
 #define TONY_SECTOR       4096UL
-#define TONY_DIR_ADDR     0x1A4000UL
-#define TONY_DATA_BASE    0x1A5000UL
+#define TONY_DIR_ADDR_A   0x1A4000UL
+#define TONY_DIR_ADDR_B   0x1A5000UL
+#define TONY_DATA_BASE    0x1A6000UL
 #define TONY_DATA_END     0x1DA000UL
 #define TONY_MAX_ITEMS    6
-#define TONY_DIR_MAGIC    0x544F4E59UL  /* "TONY" */
+#define TONY_DIR_MAGIC    0x544F4E5AUL  /* "TONZ" — A/B atomic dir with seq + CRC32 */
 #define TONY_IOCTL_ERASE  200           /* IOCTL_ERASE_SECTOR */
 #define TONY_UART_TX_HDL  0x0042        /* 7E400003 NOTIFY value handle */
 #define TONY_DBG_TX_HDL   0x0048        /* 7E400005 BLE Debug Console handle */
@@ -61,8 +63,10 @@ typedef struct {
 
 typedef struct {
     u32 magic;
+    u32 seq;
     u32 count;
     tony_media_item_t items[TONY_MAX_ITEMS];
+    u32 crc;
 } tony_media_dir_t;
 
 static tony_media_dir_t g_tony_dir;
@@ -70,7 +74,7 @@ static tony_media_dir_t g_tony_dir;
 /* --- Safe flash helpers -------------------------------------------------- */
 static int tony_flash_erase_range(u32 addr, u32 len)
 {
-    if (addr < TONY_DIR_ADDR || addr + len > TONY_DATA_END || addr + len < addr) {
+    if (addr < TONY_DIR_ADDR_A || addr + len > TONY_DATA_END || addr + len < addr) {
         return -1;
     }
     u32 a = addr & ~(TONY_SECTOR - 1UL);
@@ -89,54 +93,115 @@ static int tony_flash_erase_range(u32 addr, u32 len)
 
 static int tony_flash_write_safe(const void *buf, u32 len, u32 addr)
 {
-    if (addr < TONY_DIR_ADDR || addr + len > TONY_DATA_END || addr + len < addr) {
+    if (addr < TONY_DIR_ADDR_A || addr + len > TONY_DATA_END || addr + len < addr) {
         return -1;
     }
     wdt_clear();
     return tzflash_write(buf, len, addr);
 }
 
-/* The UI and BLE worker share one writer. Never mask interrupts for flash I/O. */
+/* The UI and BLE worker share one writer. Never mask interrupts for flash I/O.
+ * Two alternating 4 KiB directory slots (A/B) with seq + CRC32 guarantee that a
+ * power loss or write error during commit leaves the previous slot intact. */
 static volatile u8 media_editing, media_readonly, media_ready;
+static u8 media_slot = 1; /* active slot (0=A, 1=B); starts 1 so first commit targets A */
 static tony_media_dir_t media_next, media_check;
+
+static u32 tony_dir_crc(const tony_media_dir_t *d)
+{
+    const u8 *p = (const u8 *)d;
+    u32 n = (u32)offsetof(tony_media_dir_t, crc);
+    u32 c = 0xFFFFFFFFUL;
+    for (u32 i = 0; i < n; i++) {
+        c ^= p[i];
+        for (int b = 0; b < 8; b++) {
+            c = (c >> 1) ^ (0xEDB88320UL & -(c & 1UL));
+        }
+    }
+    return ~c;
+}
+
+static int tony_dir_valid(const tony_media_dir_t *d)
+{
+    if (d->magic != TONY_DIR_MAGIC || d->count > TONY_MAX_ITEMS) { return 0; }
+    if (tony_dir_crc(d) != d->crc) { return 0; }
+    for (u32 i = 0; i < d->count; i++) {
+        const tony_media_item_t *it = &d->items[i];
+        if (it->off < TONY_DATA_BASE || it->off >= TONY_DATA_END ||
+            (it->off | it->alloc) % TONY_SECTOR || it->alloc > TONY_DATA_END - it->off ||
+            it->len < 16 || it->len > it->alloc || (it->kind != 1 && it->kind != 2)) { return 0; }
+        for (u32 j = 0; j < i; j++) {
+            const tony_media_item_t *other = &d->items[j];
+            if (it->off < other->off + other->alloc && other->off < it->off + it->alloc) { return 0; }
+        }
+    }
+    return 1;
+}
+
+static int tony_dir_is_erased(const tony_media_dir_t *d)
+{
+    const u8 *p = (const u8 *)d;
+    for (unsigned i = 0; i < sizeof(*d); i++) {
+        if (p[i] != 0xFF) { return 0; }
+    }
+    return 1;
+}
 
 static int tony_dir_commit(void)
 {
-    if (tony_flash_erase_range(TONY_DIR_ADDR, TONY_SECTOR) < 0 ||
-        tony_flash_write_safe(&media_next, sizeof(media_next), TONY_DIR_ADDR) < 0 ||
-        tzflash_read(&media_check, sizeof(media_check), TONY_DIR_ADDR) < 0 ||
+    u8 target_slot = media_slot ^ 1;
+    u32 target_addr = target_slot ? TONY_DIR_ADDR_B : TONY_DIR_ADDR_A;
+    media_next.magic = TONY_DIR_MAGIC;
+    media_next.seq = g_tony_dir.seq + 1UL;
+    media_next.crc = tony_dir_crc(&media_next);
+    if (tony_flash_erase_range(target_addr, TONY_SECTOR) < 0 ||
+        tony_flash_write_safe(&media_next, sizeof(media_next), target_addr) < 0 ||
+        tzflash_read(&media_check, sizeof(media_check), target_addr) < 0 ||
         memcmp(&media_check, &media_next, sizeof(media_next))) {
-        media_readonly = 1;
+        /* Active slot was never touched; keep previous g_tony_dir intact. */
         return -1;
     }
     g_tony_dir = media_next;
+    media_slot = target_slot;
     return 0;
 }
 
 static void tony_media_init(void)
 {
-    if (tzflash_read(&media_check, sizeof(media_check), TONY_DIR_ADDR) < 0) { return; }
-    g_tony_dir.magic = TONY_DIR_MAGIC;
-    if (media_check.magic != TONY_DIR_MAGIC) {
-        /* Only an erased directory can be initialized without recovery. */
-        for (unsigned i = 0; i < sizeof(media_check); i++) {
-            if (((u8 *)&media_check)[i] != 0xff) { return; }
-        }
-    } else {
-        if (media_check.count > TONY_MAX_ITEMS) { return; }
-        for (u32 i = 0; i < media_check.count; i++) {
-            const tony_media_item_t *it = &media_check.items[i];
-            if (it->off < TONY_DATA_BASE || it->off >= TONY_DATA_END ||
-                (it->off | it->alloc) % TONY_SECTOR || it->alloc > TONY_DATA_END - it->off ||
-                it->len < 16 || it->len > it->alloc || (it->kind != 1 && it->kind != 2)) { return; }
-            for (u32 j = 0; j < i; j++) {
-                const tony_media_item_t *other = &media_check.items[j];
-                if (it->off < other->off + other->alloc && other->off < it->off + it->alloc) { return; }
-            }
-        }
-        g_tony_dir = media_check;
+    int ok_a = 0, ok_b = 0, ff_a = 0, ff_b = 0;
+    if (tzflash_read(&media_check, sizeof(media_check), TONY_DIR_ADDR_A) == 0) {
+        ok_a = tony_dir_valid(&media_check);
+        if (!ok_a) { ff_a = tony_dir_is_erased(&media_check); }
     }
-    media_ready = 1;
+    if (tzflash_read(&media_next, sizeof(media_next), TONY_DIR_ADDR_B) == 0) {
+        ok_b = tony_dir_valid(&media_next);
+        if (!ok_b) { ff_b = tony_dir_is_erased(&media_next); }
+    }
+    if (ok_a && ok_b) {
+        if ((int32_t)(media_check.seq - media_next.seq) >= 0) {
+            g_tony_dir = media_check;
+            media_slot = 0;
+        } else {
+            g_tony_dir = media_next;
+            media_slot = 1;
+        }
+        media_ready = 1;
+    } else if (ok_a) {
+        /* Slot B torn/empty -> automatic rollback to valid Slot A. */
+        g_tony_dir = media_check;
+        media_slot = 0;
+        media_ready = 1;
+    } else if (ok_b) {
+        /* Slot A torn/empty -> automatic rollback to valid Slot B. */
+        g_tony_dir = media_next;
+        media_slot = 1;
+        media_ready = 1;
+    } else if (ff_a && ff_b) {
+        memset(&g_tony_dir, 0, sizeof(g_tony_dir));
+        g_tony_dir.magic = TONY_DIR_MAGIC;
+        media_slot = 1;
+        media_ready = 1;
+    }
 }
 
 /* Preserve gallery order. Pick the smallest fitting hole, or report the
@@ -176,6 +241,26 @@ static int tony_media_delete(u32 idx, int all)
     }
     media_next.count = all ? 0 : media_next.count - 1;
     int result = tony_dir_commit();
+    media_editing = 0;
+    return result;
+}
+
+/* Explicit format/recovery for A/B directory slots when factory data or flash
+ * corruption left both slots invalid. Commits the new empty slot first, then
+ * erases the stale slot so power loss at any point leaves a valid index. */
+static int tony_media_reset(void)
+{
+    if (g_tony_rx_active || g_tony_media_dirty) { return -1; }
+    media_editing = 1;
+    if (g_tony_rx_active || g_tony_media_dirty) { media_editing = 0; return -1; }
+    memset(&media_next, 0, sizeof(media_next));
+    int result = tony_dir_commit();
+    if (result == 0) {
+        u32 old_addr = (media_slot ^ 1) ? TONY_DIR_ADDR_B : TONY_DIR_ADDR_A;
+        tony_flash_erase_range(old_addr, TONY_SECTOR);
+        media_readonly = 0;
+        media_ready = 1;
+    }
     media_editing = 0;
     return result;
 }
