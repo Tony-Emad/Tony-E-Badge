@@ -63,13 +63,16 @@ static lv_obj_t *g_tlbl_shade_bat, *g_tlbl_shade_ble, *g_tlbl_shade_br, *g_tbar_
 static lv_obj_t *g_tbtn_shade_ble, *g_tlbl_shade_ble_btn;
 static lv_obj_t *g_tbtn_set_ble, *g_tlbl_set_ble_btn;
 static lv_obj_t *g_tbtn_set_slp, *g_tlbl_set_slp;
-static lv_obj_t *g_tbtn_set_lck, *g_tlbl_set_lck;
+static lv_obj_t *g_tbtn_set_lck, *g_tlbl_set_lck, *g_tlbl_set_hdr;
+static lv_obj_t *g_tlock_card, *g_tlbl_lock_ttl, *g_tlbl_lock_sub, *g_tbar_lock;
 static lv_obj_t *g_tlbl_set_br, *g_tbar_set_br, *g_tbar_set_vol;
 static u8 g_tony_sleep_idx = 0; /* 0=Always On, 1=20s, 2=60s, 3=5m */
 static u8 g_tony_autolock_en = 0;    /* 1 = auto-lock touch on Home after 10s */
-static u8 g_tony_touch_locked = 0;   /* 1 = touch disabled; hold Home 2s to unlock */
+static u8 g_tony_touch_locked = 0;   /* 1 = touch locked; hold Home 1.5s to unlock */
+static u8 g_tlock_holding = 0;
+static u32 g_tlock_hide_ms = 0;
 
-extern void badge_touch_set_enable(u8 en);
+extern volatile u16 g_badge_home_hold_ms;
 
 static u32 tony_sleep_timeout_ms(void)
 {
@@ -932,11 +935,42 @@ static void tony_refresh_shade(void)
 }
 
 /* The SDK refreshes again at the end of lv_timer_handler. The gallery
- * screen handles touch only, except while showing upload progress. */
+ * screen handles touch only, except while showing upload or lock overlays. */
 int tony_gallery_owns_panel(void)
 {
     return g_tscr_gal && lv_scr_act() == g_tscr_gal &&
-           lv_obj_has_flag(g_tlbl_gal_rx, LV_OBJ_FLAG_HIDDEN);
+           lv_obj_has_flag(g_tlbl_gal_rx, LV_OBJ_FLAG_HIDDEN) &&
+           (!g_tlock_card || lv_obj_has_flag(g_tlock_card, LV_OBJ_FLAG_HIDDEN));
+}
+
+static void tony_lock_card_set(u32 bd, u32 tcol, const char *ttl, const char *sub, int bw, u32 hide_delay_ms)
+{
+    if (!g_tlock_card) { return; }
+    photo_resume();
+    lv_obj_set_style_border_color(g_tlock_card, lv_color_hex(bd), 0);
+    lv_obj_set_style_text_color(g_tlbl_lock_ttl, lv_color_hex(tcol), 0);
+    lv_label_set_text(g_tlbl_lock_ttl, ttl);
+    lv_label_set_text(g_tlbl_lock_sub, sub);
+    if (bw < 0) { bw = 0; }
+    if (bw > 136) { bw = 136; }
+    lv_obj_set_width(g_tbar_lock, bw);
+    lv_obj_clear_flag(g_tlock_card, LV_OBJ_FLAG_HIDDEN);
+    g_tlock_hide_ms = hide_delay_ms ? (timer_get_ms() + hide_delay_ms) : 0;
+}
+
+static void tony_lock_card_hide(u8 redraw)
+{
+    g_tlock_hide_ms = 0;
+    g_tlock_holding = 0;
+    if (g_tlock_card && !lv_obj_has_flag(g_tlock_card, LV_OBJ_FLAG_HIDDEN)) {
+        lv_obj_add_flag(g_tlock_card, LV_OBJ_FLAG_HIDDEN);
+        if (redraw) { g_tmedia_need_draw = 1; }
+    }
+}
+
+static void tony_lock_show_hint(void)
+{
+    tony_lock_card_set(0xFACC15, 0xFACC15, "LOCKED", "Hold Home 1.5s", 0, 2400UL);
 }
 
 static void tony_photo_pressed(lv_event_t *e)
@@ -948,6 +982,15 @@ static void tony_photo_pressed(lv_event_t *e)
 static void tony_photo_power_tick(void)
 {
     u32 idle = lv_disp_get_inactive_time(NULL);
+    /* Auto Lock: lock touch after 10s idle on Home screen (photo or video). */
+    if (g_tony_autolock_en && !g_tony_touch_locked &&
+        g_tpage == TONY_PAGE_GALLERY &&
+        !g_tony_rx_active && !g_tony_find_active && !g_on_update_scr && !g_badge_update_active &&
+        idle >= 10000UL) {
+        g_tony_touch_locked = 1;
+        tony_lock_show_hint();
+        return;
+    }
     int is_still_photo = (g_tpage == TONY_PAGE_GALLERY && tony_gallery_owns_panel() &&
                           (g_tgallery_idx < TONY_BUILTIN_WP_COUNT ||
                            (g_tgallery_idx < TONY_BUILTIN_WP_COUNT + g_tony_dir.count &&
@@ -963,11 +1006,6 @@ static void tony_photo_power_tick(void)
     }
     if (!photo_clock_released && clock_unlock("ui_show") == 0) {
         photo_clock_released = 1;
-    }
-    /* Auto Lock: disable touch after 10s idle on Home screen (hold Home 2s to unlock). */
-    if (g_tony_autolock_en && !g_tony_touch_locked && idle >= 10000UL) {
-        g_tony_touch_locked = 1;
-        badge_touch_set_enable(0);
     }
     /* In Always On mode, never dim the backlight; CPU still runs low-power. */
     if (g_tony_sleep_idx == 0) { return; }
@@ -1029,9 +1067,10 @@ static lv_obj_t *g_volume_label, *g_delete_button;
 static void tony_touch_unlock(void)
 {
     g_tony_touch_locked = 0;
+    g_tlock_holding = 0;
     photo_resume();
-    badge_touch_set_enable(1);
     lv_disp_trig_activity(NULL);
+    tony_lock_card_set(0x4ADE80, 0x4ADE80, "UNLOCKED", "Touch Ready", 136, 650UL);
     if (app_audio_get_volume(APP_AUDIO_STATE_WTONE) > 0 &&
         !app_audio_get_mute_state(APP_AUDIO_STATE_WTONE)) {
         badge_volume_preview();
@@ -1054,8 +1093,11 @@ static void tony_autolock_cb(lv_event_t *e)
     if (e && !tony_page_ready()) { return; }
     photo_resume();
     g_tony_autolock_en ^= 1;
-    if (!g_tony_autolock_en && g_tony_touch_locked) { tony_touch_unlock(); }
+    if (!g_tony_autolock_en && g_tony_touch_locked) { tony_touch_unlock(); tony_lock_card_hide(0); }
     tony_autolock_refresh();
+    if (g_tlbl_set_hdr) {
+        lv_label_set_text(g_tlbl_set_hdr, g_tony_autolock_en ? "Lock: 10s / Hold Home" : LV_SYMBOL_SETTINGS " Settings");
+    }
 }
 
 static void tony_sleep_refresh(void)
@@ -1150,6 +1192,7 @@ static void tony_show_page_raw(tony_page_t p, u8 push_hist)
     g_tslide_ms = timer_get_ms();
 
     if (p == TONY_PAGE_GALLERY || p == TONY_PAGE_SLIDESHOW) {
+        tony_lock_card_hide(0);
         lv_scr_load(g_tscr_gal);
         if (g_tony_rx_active) { g_tmedia_need_draw = 1; return; }
         lv_obj_add_flag(g_tlbl_gal_rx, LV_OBJ_FLAG_HIDDEN);
@@ -1194,6 +1237,7 @@ static void tony_show_page_raw(tony_page_t p, u8 push_hist)
         }
         lv_scr_load(g_tscr_del);
     } else if (p == TONY_PAGE_SETTINGS) {
+        if (g_tlbl_set_hdr) { lv_label_set_text(g_tlbl_set_hdr, LV_SYMBOL_SETTINGS " Settings"); }
         tony_brightness_refresh();
         tony_volume_update(0);
         tony_ble_refresh();
@@ -1224,6 +1268,8 @@ static void tony_open_update(lv_event_t *e)
 
 static void tony_gal_gesture_cb(lv_event_t *e)
 {
+    if (g_tony_touch_locked) { tony_lock_show_hint(); return; }
+    tony_lock_card_hide(0);
     lv_indev_t *in = lv_indev_get_act();
     lv_dir_t d = lv_indev_get_gesture_dir(in);
     u8 total = (u8)(TONY_BUILTIN_WP_COUNT + g_tony_dir.count);
@@ -1253,6 +1299,8 @@ static void tony_gal_gesture_cb(lv_event_t *e)
 static void tony_gal_tap_cb(lv_event_t *e)
 {
     (void)e;
+    if (g_tony_touch_locked) { tony_lock_show_hint(); return; }
+    tony_lock_card_hide(0);
     /* Ignore tap immediately after swiping photos or entering Gallery */
     if (!tony_page_ready() || (timer_get_ms() - g_tgal_swipe_ms) < 260UL) { return; }
     tony_show_page(TONY_PAGE_MENU);
@@ -1455,6 +1503,28 @@ static void tony_ui_timer_cb(lv_timer_t *t)
     }
 
     if (g_tpage == TONY_PAGE_GALLERY || g_tpage == TONY_PAGE_SLIDESHOW) {
+        /* Live unlock progress loader while holding Home button (1.5s) */
+        if (g_tony_touch_locked) {
+            u16 hold = g_badge_home_hold_ms;
+            if (hold > 0) {
+                int bw = (int)(((u32)hold * 136UL) / 1500UL);
+                if (bw < 6) { bw = 6; }
+                if (!g_tlock_holding) {
+                    tony_lock_card_set(0x4ADE80, 0x4ADE80, "UNLOCKING...", "Hold Home 1.5s", bw, 0);
+                    g_tlock_holding = 1;
+                } else {
+                    photo_resume();
+                    lv_obj_set_width(g_tbar_lock, bw);
+                }
+                return;
+            } else if (g_tlock_holding) {
+                g_tlock_holding = 0;
+                tony_lock_show_hint();
+            }
+        }
+        if (g_tlock_hide_ms && (int)(timer_get_ms() - g_tlock_hide_ms) >= 0) {
+            tony_lock_card_hide(1);
+        }
         u8 total = (u8)(TONY_BUILTIN_WP_COUNT + g_tony_dir.count);
         if (g_tpage == TONY_PAGE_SLIDESHOW && total > 1 &&
             timer_get_ms() - g_tslide_ms >= 3000UL) {
@@ -1589,6 +1659,21 @@ static void tony_ui_build(void)
     lv_obj_set_style_radius(g_tlbl_gal_rx, 10, 0);
     lv_obj_align(g_tlbl_gal_rx, LV_ALIGN_BOTTOM_MID, 0, -24);
     lv_obj_add_flag(g_tlbl_gal_rx, LV_OBJ_FLAG_HIDDEN);
+
+    /* Auto Lock hint & hold-to-unlock progress card (centered on Home) */
+    g_tlock_card = tony_mk_card(g_tscr_gal, 86, 168, 66);
+    lv_obj_clear_flag(g_tlock_card, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_bg_opa(g_tlock_card, LV_OPA_90, 0);
+    lv_obj_set_style_border_width(g_tlock_card, 2, 0);
+    lv_obj_set_style_border_color(g_tlock_card, lv_color_hex(0xFACC15), 0);
+    g_tlbl_lock_ttl = lv_label_create(g_tlock_card);
+    lv_obj_align(g_tlbl_lock_ttl, LV_ALIGN_TOP_MID, 0, 7);
+    g_tlbl_lock_sub = lv_label_create(g_tlock_card);
+    lv_obj_set_style_text_color(g_tlbl_lock_sub, lv_color_hex(0xCBD5E1), 0);
+    lv_obj_align(g_tlbl_lock_sub, LV_ALIGN_TOP_MID, 0, 26);
+    g_tbar_lock = tony_mk_bar(g_tlock_card, 48, 136, 7, 0x4ADE80);
+    lv_obj_set_width(g_tbar_lock, 0);
+    lv_obj_add_flag(g_tlock_card, LV_OBJ_FLAG_HIDDEN);
 
     /* 2. Radial Menu screen (frosted blurred wallpaper backdrop + 8 circular icons, swipe right = Back) */
     g_tscr_menu = tony_mk_scr(0x0A1024, 1, tony_back_gesture_cb);
@@ -1766,10 +1851,10 @@ static void tony_ui_build(void)
 
     /* 8. Settings screen (Round Card Layout, swipe right = Back) */
     g_tscr_set = tony_mk_scr(0x070D1F, 1, tony_back_gesture_cb);
-    lv_obj_t *sh = lv_label_create(g_tscr_set);
-    lv_obj_set_style_text_color(sh, lv_color_hex(0x7DD3FC), 0);
-    lv_label_set_text(sh, LV_SYMBOL_SETTINGS " Settings");
-    lv_obj_align(sh, LV_ALIGN_TOP_MID, 0, 14);
+    g_tlbl_set_hdr = lv_label_create(g_tscr_set);
+    lv_obj_set_style_text_color(g_tlbl_set_hdr, lv_color_hex(0x7DD3FC), 0);
+    lv_label_set_text(g_tlbl_set_hdr, LV_SYMBOL_SETTINGS " Settings");
+    lv_obj_align(g_tlbl_set_hdr, LV_ALIGN_TOP_MID, 0, 14);
 
     /* Brightness card (- / level + bar / +) */
     lv_obj_t *bcard = tony_mk_card(g_tscr_set, 38, 172, 44);

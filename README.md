@@ -26,7 +26,7 @@ Tony E-Badge is an independent, MIT-licensed custom firmware project for the BG0
 | Feature | What's included |
 | --- | --- |
 | Round touchscreen UI | Full-screen photo/video gallery with ping-pong DMA & zero-tear transitions, frosted-glass radial menu with custom Gamepad icon, Control Center pull-down shade, card-based settings and power controls |
-| Control Center & Settings | Live battery bar, live BLE connection indicator (`Linked` / `On` / `Off`), one-tap BLE On/Off toggle to save battery, stepped `-`/`+` brightness and alert volume cards with per-press tone preview, and **Auto Lock** (locks Home touch after 10s; hold Home 2s to unlock) |
+| Control Center & Settings | Live battery bar, live BLE connection indicator (`Linked` / `On` / `Off`), one-tap BLE On/Off toggle to save battery, stepped `-`/`+` brightness and alert volume cards with per-press tone preview, and **Auto Lock** (locks Home touch after 10s with on-screen hint and live hold-to-unlock loader on the Home button, 1.5s) |
 | SuperBand compatibility | Photo and video/GIF transfer, time synchronization, Find equipment and media storage telemetry on iOS and Android |
 | Built-in games (16) | Balloon Pop, Tower Stack, Flappy Dot, Catch Stars, Color Ring, Brick Breaker, Whack-a-Mole, Space Dodge, Neon Pong, Target Rush, Core Shield, Jump Run, Ice Climber, Laser Tunnel, Meteor Blast and Gravity Flip — with smooth drag controls and touch exit |
 | Crash-safe media storage | Up to 6 uploads in 208 KiB (`0x1A6000..0x1DA000`) backed by an 8 KiB A/B atomic rollback directory (`0x1A4000` / `0x1A5000`, `seq` + `CRC32`) with built-in Format / `clear` recovery |
