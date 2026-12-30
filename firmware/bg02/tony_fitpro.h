@@ -52,6 +52,7 @@ volatile u32 g_tony_rx_used        = 0;
 volatile u32 g_tony_rx_expected    = 0;
 volatile u32 g_tony_rx_last_ms     = 0;
 volatile u32 g_tony_clock_word     = 0;  /* FitPro packed clock word from 0x12/1 */
+volatile u32 g_tony_clock_ms       = 0;  /* timer_get_ms() when that word arrived */
 volatile u8  g_tony_dbg_cmd        = 0;  /* 1=ota, 2=reboot, 3=clear, 4=stat, 10..21=page */
 volatile u8  g_tony_cur_page       = 0;
 
@@ -104,7 +105,7 @@ static int tony_flash_write_safe(const void *buf, u32 len, u32 addr)
 /* The UI and BLE worker share one writer. Never mask interrupts for flash I/O.
  * Two alternating 4 KiB directory slots (A/B) with seq + CRC32 guarantee that a
  * power loss or write error during commit leaves the previous slot intact. */
-static volatile u8 media_editing, media_readonly, media_ready;
+static volatile u8 media_editing, media_ready;
 static u8 media_slot = 1; /* active slot (0=A, 1=B); starts 1 so first commit targets A */
 static tony_media_dir_t media_next, media_check;
 
@@ -209,7 +210,7 @@ static void tony_media_init(void)
  * largest contiguous upload when need == 0. No live file is moved. */
 static u32 tony_media_gap(u32 need)
 {
-    if (!media_ready || media_readonly || g_tony_dir.count >= TONY_MAX_ITEMS) { return 0; }
+    if (!media_ready || g_tony_dir.count >= TONY_MAX_ITEMS) { return 0; }
     u32 start = TONY_DATA_BASE, best = 0, size = TONY_DATA_END;
     while (start < TONY_DATA_END) {
         u32 end = TONY_DATA_END, next = TONY_DATA_END;
@@ -232,7 +233,7 @@ static u32 tony_media_free_bytes(void) { return tony_media_gap(0); }
 
 static int tony_media_delete(u32 idx, int all)
 {
-    if (!media_ready || media_readonly || g_tony_rx_active || g_tony_media_dirty ||
+    if (!media_ready || g_tony_rx_active || g_tony_media_dirty ||
         idx >= g_tony_dir.count) { return -1; }
     media_editing = 1;
     if (g_tony_rx_active || g_tony_media_dirty) { media_editing = 0; return -1; }
@@ -259,7 +260,6 @@ static int tony_media_reset(void)
     if (result == 0) {
         u32 old_addr = (media_slot ^ 1) ? TONY_DIR_ADDR_B : TONY_DIR_ADDR_A;
         tony_flash_erase_range(old_addr, TONY_SECTOR);
-        media_readonly = 0;
         media_ready = 1;
     }
     media_editing = 0;
@@ -276,6 +276,7 @@ static u16 tf_ccc;
 static u32 tf_expected, tf_used, tf_seq, tf_status, tf_kind, tf_pending, tf_retries;
 static u32 tf_write_base, tf_write_alloc, tf_running_sum;
 static u8  tf_hdr4[4];
+static volatile u8 tf_busy;  /* BLE task is inside tony_fitpro_rx */
 
 static u32 tf_be(const u8 *p, int n)
 {
@@ -363,7 +364,7 @@ static int tf_handle_frame(u32 size)
         return 0;
     }
     if (mod == 0x12 || mod == 0x15) {
-        if (mod == 0x12 && cmd == 1 && n == 4) { g_tony_clock_word = tf_be(p, 4); }
+        if (mod == 0x12 && cmd == 1 && n == 4) { g_tony_clock_ms = timer_get_ms(); g_tony_clock_word = tf_be(p, 4); }
         else if (mod == 0x12 && cmd == 11 && n == 1) { g_tony_find_active = (p[0] != 0); }
         else if (mod == 0x12 && n == 1 && (cmd == 10 || cmd == 0xFF || cmd == 21)) { /* ok */ }
         else if (mod == 0x15 && cmd == 6 && n == 1) { /* ok */ }
@@ -394,7 +395,9 @@ static int tf_handle_frame(u32 size)
         u32 exp = tf_be(p + 9, 4);
         if (exp < 20) { return tf_ack(1); }
         if (exp - 4 > TONY_DATA_END - TONY_DATA_BASE) { return tf_ack(5); }
-        g_tony_rx_active = 1;
+        g_tony_rx_used     = 0;
+        g_tony_rx_expected = exp;
+        g_tony_rx_active   = 1;
         if (media_editing) { return tf_ack(1); }
         u32 need_alloc = (exp - 4 + TONY_SECTOR - 1UL) & ~(TONY_SECTOR - 1UL);
         u32 base = tony_media_gap(need_alloc);
@@ -409,10 +412,6 @@ static int tf_handle_frame(u32 size)
         tf_retries     = 0;
         tf_running_sum = 0;
         tf_pending     = 1;
-        g_tony_rx_active   = 1;
-        g_tony_rx_used     = 0;
-        g_tony_rx_expected = exp;
-        g_tony_rx_last_ms  = timer_get_ms();
         return tf_ack(1000);
     }
     if (!tf_pending) { return tf_ack(1); }
@@ -486,10 +485,18 @@ static int tf_handle_frame(u32 size)
     return tf_ack(1);
 }
 
-static void tony_fitpro_rx_abort(void)
+/* Returns 0 while the BLE task is mid-frame (a long erase, say): resetting tf_buffered
+ * under it would underflow the memmove length. The UI just tries again next tick. */
+static int tony_fitpro_rx_abort(void)
 {
-    tf_buffered = tf_pending = tf_retries = 0;
-    g_tony_rx_active = 0;
+    local_irq_disable();
+    int idle = !tf_busy;
+    if (idle) {
+        tf_buffered = tf_pending = tf_retries = 0;
+        g_tony_rx_active = 0;
+    }
+    local_irq_enable();
+    return idle;
 }
 
 void tony_fitpro_ccc_set(u16 ccc)
@@ -498,10 +505,8 @@ void tony_fitpro_ccc_set(u16 ccc)
     if (!ccc) { tony_fitpro_rx_abort(); }
 }
 
-void tony_fitpro_rx(const u8 *data, u16 len)
+static void tf_rx(const u8 *data, u16 len)
 {
-    if (!data || !len) { return; }
-    g_tony_rx_last_ms = timer_get_ms();
     if (tf_buffered + len > sizeof(tf_frame)) {
         tf_buffered = 0;
         return;
@@ -527,10 +532,19 @@ void tony_fitpro_rx(const u8 *data, u16 len)
     }
 }
 
+void tony_fitpro_rx(const u8 *data, u16 len)
+{
+    if (!data || !len) { return; }
+    tf_busy = 1;
+    g_tony_rx_last_ms = timer_get_ms();
+    tf_rx(data, len);
+    g_tony_rx_last_ms = timer_get_ms(); /* after the work, so a slow erase is not a stall */
+    tf_busy = 0;
+}
+
 /* --- Direct-to-LCD JPEG / MJPG AVI Renderer + 48x48 Frosted Blur Backdrop --- */
 #define TONY_BLUR_SZ 40
 static u16 g_tony_blur_buf[TONY_BLUR_SZ * TONY_BLUR_SZ] __attribute__((aligned(4)));
-static u8  g_tony_blur_valid = 0;
 
 static const lv_img_dsc_t g_tony_blur_dsc = {
     .header.always_zero = 0,
@@ -613,7 +627,6 @@ static void tony_blur_finish(u16 *tmp)
         }
         memcpy(g_tony_blur_buf, tmp, sizeof(g_tony_blur_buf));
     }
-    g_tony_blur_valid = 1;
 }
 
 static int tony_jpg_out(JDEC *jd, void *bitmap, JRECT *rect)
@@ -753,6 +766,7 @@ static int tony_avi_next_frame(const tony_media_item_t *it, u32 *cursor, u32 *ou
 
 /* --- Wireless BLE Debug Console (7E400005, < 600 bytes RAM) -------------- */
 #define TONY_DBG_RING_SZ 512
+#define TONY_DBG_SETTINGS_PAGE 9 /* == TONY_PAGE_SETTINGS */
 static char g_tony_dbg_ring[TONY_DBG_RING_SZ];
 static u16  g_tony_dbg_pos;
 static u16  g_tony_dbg_ccc;
@@ -788,7 +802,7 @@ u16 tony_dbg_read(u16 offset, u8 *buf, u16 max_len)
 {
     char snap[120];
     int n = snprintf(snap, sizeof(snap),
-        "TONY v1.11.1 BAT=%u%%(%umV) CHG=%u MEDIA=%u/%u FREE=%uK PAGE=%u BLE=%u RX=%u",
+        "TONY v1.11.4 BAT=%u%%(%umV) CHG=%u MEDIA=%u/%u FREE=%uK PAGE=%u BLE=%u RX=%u",
         (unsigned)get_vbat_percent(), (unsigned)get_vbat_value(),
         (unsigned)get_charge_online_flag(),
         (unsigned)g_tony_dir.count, (unsigned)TONY_MAX_ITEMS,
@@ -813,6 +827,13 @@ void tony_dbg_rx(const u8 *data, u16 len)
     memcpy(cmd, data, n);
     while (n > 0 && (cmd[n - 1] == '\r' || cmd[n - 1] == '\n' || cmd[n - 1] == ' ')) { n--; }
     cmd[n] = '\0';
+    /* The link is unauthenticated, so anything destructive needs the owner to have
+     * Settings open on the badge. "page 9" is refused below for the same reason. */
+    int guarded = !strcmp(cmd, "ota") || !strcmp(cmd, "reboot") || !strcmp(cmd, "clear");
+    if (guarded && (g_tony_cur_page != TONY_DBG_SETTINGS_PAGE || !g_tony_superband_mode)) {
+        tony_dbg_log("DENIED: open Settings on the badge first");
+        return;
+    }
     if (!strcmp(cmd, "stat")) {
         g_tony_dbg_cmd = 4;
     } else if (!strcmp(cmd, "log")) {
@@ -842,7 +863,8 @@ void tony_dbg_rx(const u8 *data, u16 len)
     } else if (!strncmp(cmd, "page ", 5)) {
         int p = cmd[5] - '0';
         if (cmd[6] >= '0' && cmd[6] <= '9') { p = p * 10 + (cmd[6] - '0'); }
-        if (p >= 0 && p <= 11) { g_tony_dbg_cmd = (u8)(10 + p); }
+        if (p == TONY_DBG_SETTINGS_PAGE) { tony_dbg_log("DENIED: Settings opens by touch only"); }
+        else if (p >= 0 && p <= 11) { g_tony_dbg_cmd = (u8)(10 + p); }
     } else {
         tony_dbg_log("ERR unknown cmd: %s (try: stat|log|ota|clear|page N|reboot)", cmd);
     }

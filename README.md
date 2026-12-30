@@ -36,7 +36,7 @@ Tony E-Badge is an independent, MIT-licensed custom firmware project for the BG0
 
 ## Try it without hardware
 
-Open the **[Live Browser Simulator](https://tony-emad.github.io/Tony-E-Badge/)** directly in your browser to explore the 240×240 round interface and FitPro media-transfer workflow without a device. You can also download [Tony-E-Badge.html](https://raw.githubusercontent.com/Tony-Emad/Tony-E-Badge/main/simulator/Tony-E-Badge.html) to run it completely offline.
+Open the **[Live Browser Simulator](https://tony-emad.github.io/Tony-E-Badge/)** directly in your browser to explore the 240×240 round interface and FitPro media-transfer workflow without a device. You can also download [index.html](https://raw.githubusercontent.com/Tony-Emad/Tony-E-Badge/main/docs/index.html) to run it completely offline.
 
 The simulator is a UI and protocol reference, not a guarantee of hardware compatibility.
 
@@ -78,7 +78,7 @@ See the [FitPro BLE protocol notes](docs/PROTOCOL.md) for GATT services, frame f
 
 ## Wireless BLE debugging and OTA
 
-The firmware preserves the `AE00/AE01/AE02` RCSP OTA interface and 120 KiB loader staging window for subsequent compatible Tony E-Badge updates. The built-in debug characteristic `7E400005` supports logs, battery and heap telemetry, and commands such as `stat`, `log`, `ota` and `reboot`.
+The firmware preserves the `AE00/AE01/AE02` RCSP OTA interface and 120 KiB loader staging window for subsequent compatible Tony E-Badge updates. The built-in debug characteristic `7E400005` supports logs, battery and heap telemetry, and commands such as `stat`, `log`, `ota` and `reboot`. From v1.11.4, `ota`, `reboot` and `clear` work only while Settings is open on the badge.
 
 After installing compatible firmware, run the debug console from the repository root on macOS, Linux or Windows (Python 3.10+):
 
@@ -99,7 +99,8 @@ See [the debug console source](tools/tony_ble_debug.py) and [firmware documentat
 | [firmware/bg02/](firmware/bg02/) | Prebuilt BLE OTA firmware, C source modules, SDK integration patch and Dockerfile |
 | [firmware/fitpro/](firmware/fitpro/) | Portable C/WASM FitPro receiver core |
 | [tools/](tools/) | Python BLE debug console |
-| [simulator/](simulator/) | Standalone HTML simulator for the UI and FitPro protocol (hosted live on GitHub Pages) |
+| [simulator/](simulator/) | Simulator sources (`app.js`, `shell.html`); the built page is `docs/index.html` |
+| [tests/](tests/) | Host tests for the BLE receiver and media storage |
 | [docs/](docs/) | BLE and FitPro protocol documentation, flashing guide, and live GitHub Pages simulator |
 | [AGENTS.md](AGENTS.md) | Hardware constraints, flash layout, and build guide for AI coding agents |
 | [llms.txt](llms.txt) | Machine-readable project index for AI agents and LLMs |

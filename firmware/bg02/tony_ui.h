@@ -17,7 +17,6 @@ extern u8   bt_rcsp_ble_conn_num(void);
 extern int  lcd_drv_backlight_ctrl(u8 percent);
 
 /* Forward hooks from lvgl_main.c */
-static void update_open_cb(lv_event_t *e);
 static void brightness_cb(lv_event_t *e);
 static void ble_on(void);
 static void ble_off(void);
@@ -52,7 +51,7 @@ static u32 g_tgal_swipe_ms  = 0;
 static u32 g_tfind_start_ms = 0;
 static u32 g_tfind_beep_ms  = 0;
 static u32 g_tble_tog_ms    = 0;
-static volatile u8 g_tony_ble_req = 0; /* 1=off, 2=on (handled outside LVGL callback) */
+static volatile u8 g_tony_ble_req = 0; /* 1=off, 2=on, 3=open Update, 4=leave Update (handled outside LVGL callback) */
 static u8  g_tmedia_need_draw = 1;
 
 static int tony_page_ready(void)
@@ -93,9 +92,10 @@ static void tony_fmt_clock(char *buf, int sz)
 {
     u32 v = g_tony_clock_word;
     if (v) {
-        u32 hh = (v >> 12) & 31;
-        u32 mm = (v >> 6) & 63;
-        snprintf(buf, sz, "%02u:%02u", hh, mm);
+        u32 secs = ((v >> 12) & 31) * 3600UL + ((v >> 6) & 63) * 60UL + (v & 63) +
+                   (timer_get_ms() - g_tony_clock_ms) / 1000UL;
+        u32 mins = (secs / 60UL) % 1440UL;
+        snprintf(buf, sz, "%02u:%02u", (unsigned)(mins / 60), (unsigned)(mins % 60));
     } else {
         u32 mins = (timer_get_ms() / 60000UL) % 1440UL;
         snprintf(buf, sz, "%02u:%02u", (unsigned)(mins / 60), (unsigned)(mins % 60));
@@ -1018,7 +1018,6 @@ static void tony_photo_power_tick(void)
     if (!photo_clock_released && clock_unlock("ui_show") == 0) {
         photo_clock_released = 1;
     }
-    g_badge_idle_slow = 1;
     /* In Always On mode, never dim the backlight; CPU still runs low-power. */
     if (g_tony_sleep_idx == 0) { return; }
     /* Never brighten a deliberately dim setting. Only write on changes. */
@@ -1181,9 +1180,37 @@ static void tony_volume_cb(lv_event_t *e)
     tony_volume_update(lv_event_get_user_data(e) ? 1 : -1);
 }
 
+/* Brightness, screen timeout and auto lock survive a restart. Written only on change. */
+#define TONY_CFG_SETTINGS 48 /* free id in the SDK's user range, see user_cfg_id.h */
+static u8 g_tcfg_saved[3];
+
+static void tony_settings_load(void)
+{
+    u8 v[3];
+    if (syscfg_read(TONY_CFG_SETTINGS, v, sizeof(v)) == sizeof(v) &&
+        v[0] < BADGE_BRIGHT_STEPS && v[1] < 4 && v[2] < 2) {
+        g_bright_idx = v[0];
+        g_tony_sleep_idx = v[1];
+        g_tony_autolock_en = v[2];
+    }
+    g_tcfg_saved[0] = g_bright_idx;
+    g_tcfg_saved[1] = g_tony_sleep_idx;
+    g_tcfg_saved[2] = g_tony_autolock_en;
+}
+
+static void tony_settings_save(void)
+{
+    u8 v[3] = { g_bright_idx, g_tony_sleep_idx, g_tony_autolock_en };
+    if (memcmp(v, g_tcfg_saved, sizeof(v)) &&
+        syscfg_write(TONY_CFG_SETTINGS, v, sizeof(v)) == sizeof(v)) {
+        memcpy(g_tcfg_saved, v, sizeof(v));
+    }
+}
+
 static void tony_show_page_raw(tony_page_t p, u8 push_hist)
 {
     photo_resume();
+    tony_settings_save();
     if (g_tpage == TONY_PAGE_FLASHLIGHT && p != TONY_PAGE_FLASHLIGHT) {
         lcd_drv_backlight_ctrl(g_bright_pct[g_bright_idx]);
     }
@@ -1233,7 +1260,7 @@ static void tony_show_page_raw(tony_page_t p, u8 push_hist)
     } else if (p == TONY_PAGE_DELETE) {
         u32 idx = (u32)g_tgallery_idx - TONY_BUILTIN_WP_COUNT;
         lv_obj_add_flag(g_delete_button, LV_OBJ_FLAG_HIDDEN);
-        if (!media_ready || media_readonly) {
+        if (!media_ready) {
             lv_label_set_text(g_tlbl_del_info, "Storage needs format\nReset media index?");
             lv_label_set_text(lv_obj_get_child(g_delete_button, 0), "Format");
             lv_obj_clear_flag(g_delete_button, LV_OBJ_FLAG_HIDDEN);
@@ -1279,9 +1306,8 @@ static void tony_open_update(lv_event_t *e)
     if (e && !tony_page_ready()) { return; }
     /* Switch cleanly from SuperBand BLE mode to DonutCatDev's verified RCSP OTA Update mode */
     if (badge_ble_battery_gate()) { return; }
-    g_tony_superband_mode = 0;
-    ble_off();
-    update_open_cb(e);
+    tony_settings_save();
+    g_tony_ble_req = 3;   /* the radio restart waits, so the main loop does it (bg02_update_enter) */
 }
 
 static void tony_gal_gesture_cb(lv_event_t *e)
@@ -1362,7 +1388,7 @@ static void tony_light_tap_cb(lv_event_t *e)
         lv_point_t pt; lv_indev_get_point(lv_indev_get_act(), &pt);
         if (pt.x > 120) { g_tlamp_idx = (u8)((g_tlamp_idx + 1) % 6); tony_show_page(TONY_PAGE_LIGHT); return; }
     }
-    tony_show_page(TONY_PAGE_MENU);
+    tony_go_back();
 }
 static void tony_game_pick_cb(lv_event_t *e)
 {
@@ -1379,12 +1405,12 @@ static void tony_game_more_cb(lv_event_t *e)
 static void tony_game_exit_cb(lv_event_t *e)
 {
     if (e && !tony_page_ready()) { return; }
-    tony_show_page_raw(TONY_PAGE_GAMES, 0);
+    tony_go_back();
 }
 static void tony_del_ok_cb(lv_event_t *e)
 {
     (void)e;
-    if (!media_ready || media_readonly) {
+    if (!media_ready) {
         if (tony_media_reset() < 0) {
             lv_label_set_text(g_tlbl_del_info, "Format failed\nStorage busy or error");
             return;
@@ -1442,6 +1468,8 @@ static void tony_ui_timer_cb(lv_timer_t *t)
     if (g_tony_dbg_cmd) {
         u8 cmd = g_tony_dbg_cmd;
         g_tony_dbg_cmd = 0;
+        /* Queued behind another screen (charging, Update): the owner has moved on. */
+        if (cmd <= 3 && g_tpage != TONY_PAGE_SETTINGS) { return; }
         if (cmd == 1) {
             tony_open_update(NULL);
             return;
@@ -1503,7 +1531,7 @@ static void tony_ui_timer_cb(lv_timer_t *t)
         static int s_last_rx_pct = -1;
         if (g_tony_rx_active && g_tony_rx_expected) {
             if ((u32)(timer_get_ms() - g_tony_rx_last_ms) >= 6000UL) {
-                tony_fitpro_rx_abort();
+                if (!tony_fitpro_rx_abort()) { return; }
                 s_last_rx_pct = -1;
                 lv_obj_add_flag(g_tlbl_gal_rx, LV_OBJ_FLAG_HIDDEN);
                 g_tmedia_need_draw = 1;
@@ -1536,16 +1564,6 @@ static void tony_ui_timer_cb(lv_timer_t *t)
             last_stat_ms = now;
             if (g_tpage == TONY_PAGE_SHADE) { tony_refresh_shade(); }
             else { tony_ble_refresh(); }
-        }
-        return;
-    }
-
-    if (g_tpage == TONY_PAGE_SHADE) {
-        static u32 s_shade_ms = 0;
-        u32 now = timer_get_ms();
-        if (now - s_shade_ms >= 1000UL) {
-            s_shade_ms = now;
-            tony_refresh_shade();
         }
         return;
     }
@@ -1692,6 +1710,7 @@ static lv_obj_t *tony_mk_scr(u32 bg, int blur, lv_event_cb_t gest)
 
 static void tony_ui_build(void)
 {
+    tony_settings_load();
     tony_media_init();
 
     /* 1. Gallery / Home screen (solid opaque black so LVGL never flushes uninitialized snow) */
@@ -1999,7 +2018,7 @@ static void tony_ui_build(void)
     lv_obj_center(fl);
 
     lv_obj_add_event_cb(g_tscr_games, tony_back_gesture_cb, LV_EVENT_GESTURE, NULL);
-    lv_obj_add_event_cb(g_tscr_play,  tony_back_gesture_cb, LV_EVENT_GESTURE, NULL);
+    /* No back gesture on g_tscr_play: dragging a paddle right would quit the game. */
     lv_obj_add_event_cb(g_tscr_light, tony_back_gesture_cb, LV_EVENT_GESTURE, NULL);
     lv_obj_add_event_cb(g_tscr_del,   tony_back_gesture_cb, LV_EVENT_GESTURE, NULL);
     lv_obj_add_event_cb(g_tscr_set,   tony_back_gesture_cb, LV_EVENT_GESTURE, NULL);

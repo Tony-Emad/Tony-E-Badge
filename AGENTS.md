@@ -27,7 +27,7 @@ This file provides hardware specifications, safety constraints, repository layou
 - `firmware/bg02/` — BG02 firmware headers (`tony_ui.h`, `tony_fitpro.h`, `tony_wallpapers.h`), JieLi SDK integration patch (`tony-e-badge.patch`), `Dockerfile.bg02`, prebuilt `.ufw` releases, and build instructions (`firmware/bg02/README.md`). Note: proprietary JieLi SDK is NOT bundled.
 - `firmware/fitpro/` — Portable C/WASM FitPro receiver core (`link.h`, `receiver.c`).
 - `tools/tony_ble_debug.py` — Python 3.10+ (`bleak`) BLE debug console over characteristic `7E400005` (`stat`, `log`, `ota`, `reboot`, `clear`, etc.).
-- `simulator/` — Standalone HTML/JS browser simulator (`Tony-E-Badge.html` is also deployed to GitHub Pages at `docs/index.html`).
+- `simulator/` — Standalone HTML/JS browser simulator sources (`app.js`, `shell.html`); the built page is `docs/index.html`, served by GitHub Pages.
 - `docs/FLASHING.md` — Pre-flash build verification checklist, BLE OTA flashing steps, and post-flash test guide.
 - `docs/PROTOCOL.md` — SuperBand FitPro BLE GATT services (`7E400001/2/3/4`, `180A`, `180F`, `AE00/1/2`, `7E400005`) and frame formats.
 - `docs/BG02-STACK.md` — LLVM linker stack-frame audit for BG02.
@@ -39,11 +39,14 @@ This file provides hardware specifications, safety constraints, repository layou
 python3 -m pip install bleak
 python3 tools/tony_ble_debug.py --cmd stat
 
+# Host test for the BLE receiver and media storage (no badge needed)
+cc -fsanitize=address,undefined -Itests/stubs tests/test_fitpro.c -o /tmp/test_fitpro && /tmp/test_fitpro
+
 # Firmware build (inside Docker with user-supplied JieLi SDK — see firmware/bg02/README.md)
 # Always verify SHA-256 and stack-frame limits before publishing a .ufw build.
 ```
 
 ## Notes for Edits
 
-- If you edit `simulator/Tony-E-Badge.html`, also sync `docs/index.html` so the live GitHub Pages simulator stays up to date.
+- If you edit `simulator/app.js`, make the same change in `docs/index.html` (it embeds that script).
 - Never commit proprietary vendor SDKs, factory firmware dumps, or private signing keys.

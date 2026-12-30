@@ -122,7 +122,7 @@ After the badge reboots into the new firmware:
    > **macOS note:** If macOS previously connected to the same peripheral in `EC-BADGE` mode, CoreBluetooth may briefly cache the old GATT table and hide `7E400005`. Toggling Bluetooth off/on in macOS refreshes the cache.
 2. **Check Storage Initialization:**
    - Open **Radial Menu → Delete** (trash icon).
-   - If the badge previously had factory SuperBand data in `0x1A4000..0x1A5FFF`, it will prompt **Storage needs format — Reset media index?** Tap **Format** (or send `clear` over the BLE Debug Console) to initialize the A/B atomic directory cleanly.
+   - If the badge previously had factory SuperBand data in `0x1A4000..0x1A5FFF`, it will prompt **Storage needs format — Reset media index?** Tap **Format** (or, with Settings open on the badge, send `clear` over the BLE Debug Console) to initialize the A/B atomic directory cleanly.
 3. **Check Core UI & Hardware Flows:**
    - **Gallery & Navigation:** Swipe between built-in wallpapers, tap to open the Radial Menu, swipe down from the top for the Status Shade.
    - **SuperBand Transfer:** Connect from the SuperBand phone app, upload a 240×240 photo and a short video/GIF, then delete one to confirm storage reclamation.

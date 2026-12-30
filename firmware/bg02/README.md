@@ -4,6 +4,16 @@ Experimental BLE OTA firmware (`.ufw`) and custom C source modules for the **RAY
 
 ---
 
+## v1.11.4 (test build, not yet confirmed on hardware)
+
+- **Update screen:** the Bluetooth restart no longer runs inside the touch handler, and the screen has a touch **Back** button.
+- **Settings are saved:** brightness, screen timeout and Auto Lock survive a restart.
+- **Clock** keeps running between phone syncs.
+- **Games:** dragging right no longer quits a game; `×` returns to the previous page.
+- **Security:** firmware updates are accepted only on the Update screen; `ota`, `clear` and `reboot` need Settings open on the badge.
+- **Transfers:** fixed a race between a timed-out transfer and new data arriving.
+- **Sleep:** every wake fully resets the panel again; the faster wake could leave the screen black until a restart.
+
 ## v1.11.1
 
 Built for BG02 LJ733_MB_V1.5, V35922 layout, 2 MiB flash and chip key 0xB165. Verified to package, flash over BLE OTA (`qix rcsp-flash`), and boot on target hardware; full UI, media, audio, and battery endurance testing is ongoing. See the [pre-flash verification & flashing guide](../../docs/FLASHING.md) before installing.
@@ -20,6 +30,7 @@ Built for BG02 LJ733_MB_V1.5, V35922 layout, 2 MiB flash and chip key 0xB165. Ve
 | File                                                             | Target                                     | Size          | SHA-256                                                            |
 | ---------------------------------------------------------------- | ------------------------------------------ | ------------- | ------------------------------------------------------------------ |
 | [`tony-e-badge-bg02-v1.11.1.ufw`](tony-e-badge-bg02-v1.11.1.ufw) | BG02 (`LJ733_MB_V1.5`, `V35922`, `0xB165`) | `1,221,856` B | `780a8419290b0701c52219bf00f83eb3a3cea4bee7b07a6707c8123165d993db` |
+| [`tony-e-badge-bg02-v1.11.4.ufw`](tony-e-badge-bg02-v1.11.4.ufw) (test build) | BG02 (`LJ733_MB_V1.5`, `V35922`, `0xB165`) | `1,221,856` B | `509b1d1e31b26bdcd7b22a25146497fa9bf22dfe987a6267683a947a6dd39d14` |
 
 Verify the checksum before flashing:
 
@@ -70,7 +81,7 @@ python3 -m pip install -e jieli-ble-badge-research/tools/qix-ble
    qix rcsp-flash <ADDRESS> firmware/bg02/tony-e-badge-bg02-v1.11.1.ufw
    ```
 3. To flash future updates after installing `Tony E-Badge`:
-   - Swipe down from the top (Status Shade) → tap **Update**, or open **Radial Menu → Update** (`BG02 UPDATE`), or send `ota` over the BLE Debug Console.
+   - Swipe down from the top (Status Shade) → tap **Update**, or open **Radial Menu → Update** (`BG02 UPDATE`), or open Settings on the badge and send `ota` over the BLE Debug Console.
 
 ---
 
@@ -87,10 +98,12 @@ Available commands:
 
 - `stat` — live battery %, mV, LVGL heap free/usage, flash media count & free KiB
 - `log` — dump the 512-byte circular event log
-- `ota` — switch the badge into `BG02 UPDATE` (`AE00` RCSP) mode remotely
-- `page <0-11>` — jump to a UI screen remotely
+- `ota` — switch the badge into `BG02 UPDATE` (`AE00` RCSP) mode remotely (needs Settings open, see below)
+- `page <0-11>` — jump to a UI screen remotely (from v1.11.4, `page 9`, Settings, is refused)
 - `clear` — clear stored photos/videos (`0x1A4000..0x1DA000` only)
 - `reboot` — soft reboot
+
+From v1.11.4, `ota`, `clear` and `reboot` work only while **Settings** is open on the badge itself, so a nearby stranger cannot run them.
 
 ---
 

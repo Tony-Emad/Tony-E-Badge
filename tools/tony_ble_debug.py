@@ -62,6 +62,7 @@ async def run_console(addr_hint: str | None, one_cmd: str | None):
 
         print("Interactive BLE Debug Console ready.")
         print("Commands: stat | log | ota | page <0-11> | clear | reboot | quit")
+        print("ota, clear and reboot need Settings open on the badge (v1.11.4+); page 9 (Settings) is refused.")
         loop = asyncio.get_running_loop()
         while True:
             line = await loop.run_in_executor(None, sys.stdin.readline)
