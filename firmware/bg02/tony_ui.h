@@ -51,6 +51,8 @@ static u32 g_tpage_enter_ms = 0;
 static u32 g_tgal_swipe_ms  = 0;
 static u32 g_tfind_start_ms = 0;
 static u32 g_tfind_beep_ms  = 0;
+static u32 g_tble_tog_ms    = 0;
+static volatile u8 g_tony_ble_req = 0; /* 1=off, 2=on (handled outside LVGL callback) */
 static u8  g_tmedia_need_draw = 1;
 
 static int tony_page_ready(void)
@@ -896,13 +898,16 @@ static void tony_ble_refresh(void)
 static void tony_ble_toggle_cb(lv_event_t *e)
 {
     if (e && !tony_page_ready()) { return; }
+    u32 now = timer_get_ms();
+    if ((u32)(now - g_tble_tog_ms) < 600UL) { return; }
+    g_tble_tog_ms = now;
     if (g_ble_want_on) {
         g_ble_want_on = 0;
-        ble_off();
+        g_tony_ble_req = 1;
     } else {
         g_tony_superband_mode = 1;
         g_ble_want_on = 1;
-        ble_on();
+        g_tony_ble_req = 2;
     }
     tony_ble_refresh();
 }

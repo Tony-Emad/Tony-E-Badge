@@ -556,7 +556,7 @@ index 28f0935..8b45fd1 100644
  /*GIF decoder library*/
  #define LV_USE_GIF 0
 diff --git a/SDK/apps/common/ui/lvgl_v8/lvgl_main.c b/SDK/apps/common/ui/lvgl_v8/lvgl_main.c
-index 2b1521c..357b047 100644
+index 2b1521c..6a2c2e8 100644
 --- a/SDK/apps/common/ui/lvgl_v8/lvgl_main.c
 +++ b/SDK/apps/common/ui/lvgl_v8/lvgl_main.c
 @@ -46,6 +46,7 @@ static u16 lvgl_timeout_id = 0;
@@ -987,8 +987,8 @@ index 2b1521c..357b047 100644
 +                }
 +#endif
 +                os_time_dly(10);   /* ~100 ms low-power poll while asleep */
-                 continue;
-             }
++                continue;
++            }
 +#if defined(CONFIG_BADGE_BOARD_BG02)
 +            /* Respect Settings screen timeout (Always On on Home photo, or 20s/60s/5m). */
 +            u32 idle_ms = lv_disp_get_inactive_time(NULL);
@@ -999,8 +999,8 @@ index 2b1521c..357b047 100644
 +                g_tpage != TONY_PAGE_LIGHT && (g_tpage != TONY_PAGE_PLAY || TG.over) &&
 +                idle_ms >= slp_ms) {
 +                badge_lock_enter();
-+                continue;
-+            }
+                 continue;
+             }
 +#endif
              /* Not suspended: edge-detect the two hardware buttons for lock control.
               *   - Lock image: Button 1 (back) = suspend; Button 2 (other) = unlock -> menu.
@@ -1086,11 +1086,25 @@ index 2b1521c..357b047 100644
                              local_devs[i].type == SCANNER_TYPE_BR ? "[BR]" : "[BLE]",
                              local_devs[i].name,
                              local_devs[i].address[0], local_devs[i].address[1],
-@@ -3041,7 +3262,17 @@ static void lvgl_main_task(void *priv)
+@@ -3041,7 +3262,31 @@ static void lvgl_main_task(void *priv)
                  }
              }
  
 +#ifdef CONFIG_BADGE_BOARD_BG02
++            if (g_tony_ble_req) {
++                u8 req = g_tony_ble_req;
++                g_tony_ble_req = 0;
++                if (req == 1) {
++                    ble_off();
++                    os_time_dly(5);
++                } else if (req == 2) {
++                    g_tony_superband_mode = 1;
++                    ble_off();
++                    os_time_dly(5);
++                    ble_on();
++                }
++                tony_ble_refresh();
++            }
 +            tony_photo_power_tick();
 +#endif
              lv_timer_handler();
