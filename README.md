@@ -56,7 +56,7 @@ The simulator is a UI and protocol reference, not a guarantee of hardware compat
 
 ## Download and install
 
-- [BG02 v1.11.1 prerelease (.ufw)](firmware/bg02/tony-e-badge-bg02-v1.11.1.ufw)
+- [BG02 v1.11.1 (.ufw)](firmware/bg02/tony-e-badge-bg02-v1.11.1.ufw)
 - [Pre-flash verification & BLE OTA flashing guide](docs/FLASHING.md)
 - [Firmware details, SHA-256 checksum and Docker build setup](firmware/bg02/README.md)
 - [Safety and recovery limitations](DISCLAIMER.md)

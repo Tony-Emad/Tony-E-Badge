@@ -4,7 +4,7 @@ Experimental BLE OTA firmware (`.ufw`) and custom C source modules for the **RAY
 
 ---
 
-## v1.11.1 prerelease
+## v1.11.1
 
 Built for BG02 LJ733_MB_V1.5, V35922 layout, 2 MiB flash and chip key 0xB165. Verified to package, flash over BLE OTA (`qix rcsp-flash`), and boot on target hardware; full UI, media, audio, and battery endurance testing is ongoing. See the [pre-flash verification & flashing guide](../../docs/FLASHING.md) before installing.
 
