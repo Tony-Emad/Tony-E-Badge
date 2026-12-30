@@ -1,0 +1,34 @@
+# Tony E-Badge
+
+> Open-source (MIT) custom firmware for the RAYLAMON BG02 round touchscreen E-Badge (PCB `LJ733_MB_V1.5`, JieLi `AC7076A6` / `AC707N` / `BR35`, factory firmware `V35922`) featuring a 240×240 round LVGL UI, Control Center shade, 16 built-in touch games, SuperBand iOS/Android BLE media-transfer compatibility, A/B atomic crash-safe flash storage, wireless BLE OTA updates, a Python debug console, and a live browser simulator.
+
+## Supported Hardware
+
+- **Device:** RAYLAMON BG02 round E-Badge (`LJ733_MB_V1.5`, factory firmware `V35922`)
+- **SoC:** JieLi AC7076A6 (`AC707N` / `BR35`, `pi32v2`)
+- **Flash:** 2 MiB internal SPI NOR (`0x856015`, chip key `0xB165`)
+- **Display & Touch:** 240×240 round SPI LCD (`ST7789P3`), `CST816D` capacitive touch (I²C0 `PA6`/`PA5`)
+- **Not supported:** 4 MiB E87 / DG01 builds or unverified BG02 hardware revisions (do not cross-flash).
+
+## Quick Links
+
+- [Repository](https://github.com/Tony-Emad/Tony-E-Badge): Source modules, JieLi SDK patch, prebuilt `.ufw` releases, and tools
+- [Live Browser Simulator](https://tony-emad.github.io/Tony-E-Badge/): Interactive 240×240 round UI & SuperBand FitPro protocol simulator (no hardware required)
+- [Prebuilt BG02 Firmware (v1.11.1)](https://github.com/Tony-Emad/Tony-E-Badge/blob/main/firmware/bg02/tony-e-badge-bg02-v1.11.1.ufw): Wireless BLE OTA `.ufw` image
+
+## Documentation
+
+- [README.md](https://raw.githubusercontent.com/Tony-Emad/Tony-E-Badge/main/README.md): Project overview, features, hardware specs, SuperBand compatibility, and quick start
+- [docs/FLASHING.md](https://raw.githubusercontent.com/Tony-Emad/Tony-E-Badge/main/docs/FLASHING.md): Pre-flash verification checklist, BLE OTA flashing steps (`qix rcsp-flash`), and post-flash tests
+- [docs/PROTOCOL.md](https://raw.githubusercontent.com/Tony-Emad/Tony-E-Badge/main/docs/PROTOCOL.md): SuperBand FitPro BLE GATT services (`7E400001/2/3/4`, `7E400005`, `AE00/1/2`), JPEG 4:4:4 & MJPG AVI frame formats
+- [docs/BG02-STACK.md](https://raw.githubusercontent.com/Tony-Emad/Tony-E-Badge/main/docs/BG02-STACK.md): LLVM linker stack-frame audit for BG02
+- [firmware/bg02/README.md](https://raw.githubusercontent.com/Tony-Emad/Tony-E-Badge/main/firmware/bg02/README.md): Firmware SHA-256 checksums, patch instructions, and Docker build setup
+- [DISCLAIMER.md](https://raw.githubusercontent.com/Tony-Emad/Tony-E-Badge/main/DISCLAIMER.md): Safety and recovery limitations
+- [AGENTS.md](https://raw.githubusercontent.com/Tony-Emad/Tony-E-Badge/main/AGENTS.md): Architecture, safety constraints, and conventions for AI coding agents
+
+## Key Source Files
+
+- [firmware/bg02/tony_ui.h](https://raw.githubusercontent.com/Tony-Emad/Tony-E-Badge/main/firmware/bg02/tony_ui.h): Round touchscreen UI, radial menu, Control Center shade, settings, and 16 built-in touch games
+- [firmware/bg02/tony_fitpro.h](https://raw.githubusercontent.com/Tony-Emad/Tony-E-Badge/main/firmware/bg02/tony_fitpro.h): SuperBand FitPro BLE handler and A/B atomic flash storage
+- [firmware/fitpro/receiver.c](https://raw.githubusercontent.com/Tony-Emad/Tony-E-Badge/main/firmware/fitpro/receiver.c): Portable C/WASM FitPro media receiver core
+- [tools/tony_ble_debug.py](https://raw.githubusercontent.com/Tony-Emad/Tony-E-Badge/main/tools/tony_ble_debug.py): Python BLE debug console (`7E400005`)

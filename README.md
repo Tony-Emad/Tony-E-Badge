@@ -6,7 +6,7 @@ Tony E-Badge is an independent, MIT-licensed custom firmware project for the BG0
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE) [![Target: BG02](https://img.shields.io/badge/Target-BG02-6d5dfc)](#supported-hardware) [![SuperBand compatibility](https://img.shields.io/badge/SuperBand-iOS%20%26%20Android-16803c)](#superband-compatibility)
 
-**[Interface preview](#interface-preview) · [Flashing & pre-flash checklist](docs/FLASHING.md) · [Firmware & build setup](firmware/bg02/README.md) · [BLE protocol docs](docs/PROTOCOL.md) · [Request a feature](https://github.com/Tony-Emad/Tony-E-Badge/issues/new?template=question.yml)**
+**[Live Browser Simulator](https://tony-emad.github.io/Tony-E-Badge/) · [Interface preview](#interface-preview) · [Flashing & pre-flash checklist](docs/FLASHING.md) · [Firmware & build setup](firmware/bg02/README.md) · [BLE protocol docs](docs/PROTOCOL.md) · [Request a feature](https://github.com/Tony-Emad/Tony-E-Badge/issues/new?template=question.yml)**
 
 ## Interface Preview
 
@@ -36,7 +36,7 @@ Tony E-Badge is an independent, MIT-licensed custom firmware project for the BG0
 
 ## Try it without hardware
 
-You can also explore the interface and FitPro media-transfer workflow offline by downloading [Tony-E-Badge.html](https://raw.githubusercontent.com/Tony-Emad/Tony-E-Badge/main/simulator/Tony-E-Badge.html) and opening it locally in any modern browser.
+Open the **[Live Browser Simulator](https://tony-emad.github.io/Tony-E-Badge/)** directly in your browser to explore the 240×240 round interface and FitPro media-transfer workflow without a device. You can also download [Tony-E-Badge.html](https://raw.githubusercontent.com/Tony-Emad/Tony-E-Badge/main/simulator/Tony-E-Badge.html) to run it completely offline.
 
 The simulator is a UI and protocol reference, not a guarantee of hardware compatibility.
 
@@ -99,8 +99,10 @@ See [the debug console source](tools/tony_ble_debug.py) and [firmware documentat
 | [firmware/bg02/](firmware/bg02/) | Prebuilt BLE OTA firmware, C source modules, SDK integration patch and Dockerfile |
 | [firmware/fitpro/](firmware/fitpro/) | Portable C/WASM FitPro receiver core |
 | [tools/](tools/) | Python BLE debug console |
-| [simulator/](simulator/) | Standalone HTML simulator for the UI and FitPro protocol |
-| [docs/](docs/) | BLE and FitPro protocol documentation |
+| [simulator/](simulator/) | Standalone HTML simulator for the UI and FitPro protocol (hosted live on GitHub Pages) |
+| [docs/](docs/) | BLE and FitPro protocol documentation, flashing guide, and live GitHub Pages simulator |
+| [AGENTS.md](AGENTS.md) | Hardware constraints, flash layout, and build guide for AI coding agents |
+| [llms.txt](llms.txt) | Machine-readable project index for AI agents and LLMs |
 
 ## Feedback, feature requests and contributions
 
