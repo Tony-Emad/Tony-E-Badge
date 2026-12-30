@@ -556,7 +556,7 @@ index 28f0935..8b45fd1 100644
  /*GIF decoder library*/
  #define LV_USE_GIF 0
 diff --git a/SDK/apps/common/ui/lvgl_v8/lvgl_main.c b/SDK/apps/common/ui/lvgl_v8/lvgl_main.c
-index 2b1521c..6a2c2e8 100644
+index 2b1521c..eb5b0ca 100644
 --- a/SDK/apps/common/ui/lvgl_v8/lvgl_main.c
 +++ b/SDK/apps/common/ui/lvgl_v8/lvgl_main.c
 @@ -46,6 +46,7 @@ static u16 lvgl_timeout_id = 0;
@@ -793,9 +793,6 @@ index 2b1521c..6a2c2e8 100644
 +        extern void lcd_wait_busy(void);
 +        extern bool ble_switch_new_adv_interval(u16 adv_interval);
 +        clock_lock("ui_show", clk_get_max_frequency());
-+        if (g_ble_want_on) {
-+            ble_switch_new_adv_interval(0x00A0);  /* 100ms fast BLE adv while awake */
-+        }
 +        g_badge_idle_slow = 0;
 +        lcd_drv_backlight_ctrl(0);/* ensure backlight stays off during panel power-on */
 +        lcd_sleep_ctrl(0);        /* powers the panel back on (backlight stays off) */
@@ -806,8 +803,11 @@ index 2b1521c..6a2c2e8 100644
 +        lv_disp_trig_activity(NULL);
 +        tony_show_gallery();      /* decodes & flushes complete 240x240 image to GRAM */
 +        lcd_wait_busy();
-+        os_time_dly(2);           /* wait 1 full 60Hz glass scan (~20ms) before revealing */
++        os_time_dly(1);           /* wait 10ms settle before revealing */
 +        lcd_drv_backlight_ctrl(g_bright_pct[g_bright_idx]); /* reveal complete image at once */
++        if (g_ble_want_on) {
++            ble_switch_new_adv_interval(0x00A0);  /* restore 100ms fast BLE adv after screen is visible */
++        }
 +    }
 +#else
      lcd_sleep_ctrl(0);            /* powers the panel back on (kicks off the re-init task) */
@@ -986,7 +986,7 @@ index 2b1521c..6a2c2e8 100644
 +                    bg02_request_power_off();
 +                }
 +#endif
-+                os_time_dly(10);   /* ~100 ms low-power poll while asleep */
++                os_time_dly(3);   /* ~30 ms low-power poll while asleep for fast button wake */
 +                continue;
 +            }
 +#if defined(CONFIG_BADGE_BOARD_BG02)
@@ -1457,7 +1457,7 @@ index b2eff50..8df4ba0 100644
  #endif
  
 diff --git a/SDK/apps/watch/board/br35/board_ac707n_demo/board_ac707n_demo.c b/SDK/apps/watch/board/br35/board_ac707n_demo/board_ac707n_demo.c
-index 0f9f8f4..e859460 100644
+index 0f9f8f4..bdc478c 100644
 --- a/SDK/apps/watch/board/br35/board_ac707n_demo/board_ac707n_demo.c
 +++ b/SDK/apps/watch/board/br35/board_ac707n_demo/board_ac707n_demo.c
 @@ -1330,7 +1330,15 @@ static void axs_poll_task(void *priv)
@@ -1466,7 +1466,7 @@ index 0f9f8f4..e859460 100644
          }
 +#ifdef CONFIG_BADGE_BOARD_BG02
 +        if (!g_axs_want) {
-+            os_time_dly(15);    /* ~150 ms while display/touch is asleep */
++            os_time_dly(4);     /* ~40 ms while asleep for fast touch re-init on wake */
 +        } else {
 +            os_time_dly(2);     /* ~20 ms while display is awake */
 +        }
@@ -1559,3 +1559,36 @@ index dcf1910..abcf20f 100644
 +    return play_key_tone_file(NULL);
 +}
 +#endif
+diff --git a/SDK/cpu/br35/ui_driver/lcd_drive/lcd_drive.c b/SDK/cpu/br35/ui_driver/lcd_drive/lcd_drive.c
+index 9e592e1..f6ad1cd 100644
+--- a/SDK/cpu/br35/ui_driver/lcd_drive/lcd_drive.c
++++ b/SDK/cpu/br35/ui_driver/lcd_drive/lcd_drive.c
+@@ -1034,7 +1034,15 @@ static void lcd_init_task(void *p)
+     /* SPI发送屏幕初始化代码 */
+     lcd_drv_cmd_list(__lcd->lcd_cmd, __lcd->cmd_cnt);
+ 
++#ifdef CONFIG_BADGE_BOARD_BG02
++    /* On wake (!first_init), badge_lock_wake() keeps backlight off and immediately
++     * flushes the full 240x240 gallery image, so clearing GRAM here wastes ~40 ms. */
++    if (first_init) {
++        lcd_drv_clear_screen(0x0, 0, __this->lcd_width - 1,  0, __this->lcd_height - 1);
++    }
++#else
+     lcd_drv_clear_screen(0x0, 0, __this->lcd_width - 1,  0, __this->lcd_height - 1);
++#endif
+ 
+     os_sem_post(&__lcd_init->lcd_init_sem);
+ 
+diff --git a/SDK/cpu/br35/ui_driver/lcd_drive/lcd_spi/lcd_spi_bg02_240x240.c b/SDK/cpu/br35/ui_driver/lcd_drive/lcd_spi/lcd_spi_bg02_240x240.c
+index 28d415d..afe8cc9 100644
+--- a/SDK/cpu/br35/ui_driver/lcd_drive/lcd_spi/lcd_spi_bg02_240x240.c
++++ b/SDK/cpu/br35/ui_driver/lcd_drive/lcd_spi/lcd_spi_bg02_240x240.c
+@@ -114,7 +114,7 @@ static void st7789p3_reset(void)
+     gpio_set_mode(IO_PORT_SPILT(TCFG_LCD_PIN_RESET), PORT_OUTPUT_LOW);
+     bg02_delay_2ms(5);
+     gpio_set_mode(IO_PORT_SPILT(TCFG_LCD_PIN_RESET), PORT_OUTPUT_HIGH);
+-    bg02_delay_2ms(60);
++    bg02_delay_2ms(20);
+ }
+ 
+ static void xl9853_reset(void)

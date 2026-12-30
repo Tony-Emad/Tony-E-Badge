@@ -19,7 +19,7 @@ Built for BG02 LJ733_MB_V1.5, V35922 layout, 2 MiB flash and chip key 0xB165. Ve
 
 | File                                                             | Target                                     | Size          | SHA-256                                                            |
 | ---------------------------------------------------------------- | ------------------------------------------ | ------------- | ------------------------------------------------------------------ |
-| [`tony-e-badge-bg02-v1.11.1.ufw`](tony-e-badge-bg02-v1.11.1.ufw) | BG02 (`LJ733_MB_V1.5`, `V35922`, `0xB165`) | `1,221,856` B | `12854c3d287ef4c96922cea39f2cf2dce5fcbdfdbd3dd0fea27c97bbdcf33a2c` |
+| [`tony-e-badge-bg02-v1.11.1.ufw`](tony-e-badge-bg02-v1.11.1.ufw) | BG02 (`LJ733_MB_V1.5`, `V35922`, `0xB165`) | `1,221,856` B | `bfc42ca58323dcfe7482c257fc049f5121d4bdba36b923a25a31c97d8b731988` |
 
 Verify the checksum before flashing:
 
