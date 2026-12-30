@@ -1560,7 +1560,7 @@ index dcf1910..abcf20f 100644
 +}
 +#endif
 diff --git a/SDK/cpu/br35/ui_driver/lcd_drive/lcd_drive.c b/SDK/cpu/br35/ui_driver/lcd_drive/lcd_drive.c
-index 9e592e1..f6ad1cd 100644
+index 9e592e1..3a313bc 100644
 --- a/SDK/cpu/br35/ui_driver/lcd_drive/lcd_drive.c
 +++ b/SDK/cpu/br35/ui_driver/lcd_drive/lcd_drive.c
 @@ -1034,7 +1034,15 @@ static void lcd_init_task(void *p)
@@ -1579,8 +1579,49 @@ index 9e592e1..f6ad1cd 100644
  
      os_sem_post(&__lcd_init->lcd_init_sem);
  
+@@ -1173,6 +1181,16 @@ int lcd_sleep_ctrl(u8 enter)
+ #endif
+     if (enter) {
+         lcd_drv_backlight_ctrl_base(0);
++#ifdef CONFIG_BADGE_BOARD_BG02
++        /* BG02 has no switchable LCD power rail (power_ctrl == NULL). Put the panel into
++         * hardware Sleep-In (0x28 + 0x10, ~15 uA) while DBI is still active, then gate DBI.
++         * This preserves GRAM and eliminates the ~250 ms full HW reset + init on every wake. */
++        if (__lcd->entersleep) {
++            __lcd->entersleep();
++        }
++        lcd_enter_sleep();
++        lcd_sleep_in = true;
++#else
+         lcd_enter_sleep();
+ #if TCFG_TP_SLEEP_EN
+         ctp_enter_sleep();
+@@ -1193,6 +1211,7 @@ int lcd_sleep_ctrl(u8 enter)
+         }
+         lcd_drv_power_off();
+         lcd_sleep_in = true;
++#endif
+ #endif
+ 
+         list_for_each_lcd_sleep_headler(p) {
+@@ -1211,7 +1230,14 @@ int lcd_sleep_ctrl(u8 enter)
+     } else {
+         clock_lock("ui_show", clk_get_max_frequency());
+         lcd_exit_sleep();
+-#if LCD_POWER_DOWN_EN == 0
++#ifdef CONFIG_BADGE_BOARD_BG02
++        /* Restore DBI/SPI clock & pin-mux (<1 ms, no panel reset) and send SLPOUT + DISPON (~10 ms). */
++        lcd_init(__this);
++        if (__lcd->exitsleep) {
++            __lcd->exitsleep();
++        }
++        lcd_sleep_in = false;
++#elif LCD_POWER_DOWN_EN == 0
+         if (__lcd->exitsleep) {
+             __lcd->exitsleep();
+             lcd_sleep_in = false;
 diff --git a/SDK/cpu/br35/ui_driver/lcd_drive/lcd_spi/lcd_spi_bg02_240x240.c b/SDK/cpu/br35/ui_driver/lcd_drive/lcd_spi/lcd_spi_bg02_240x240.c
-index 28d415d..afe8cc9 100644
+index 28d415d..ee46ba4 100644
 --- a/SDK/cpu/br35/ui_driver/lcd_drive/lcd_spi/lcd_spi_bg02_240x240.c
 +++ b/SDK/cpu/br35/ui_driver/lcd_drive/lcd_spi/lcd_spi_bg02_240x240.c
 @@ -114,7 +114,7 @@ static void st7789p3_reset(void)
@@ -1592,3 +1633,15 @@ index 28d415d..afe8cc9 100644
  }
  
  static void xl9853_reset(void)
+@@ -127,9 +127,9 @@ static void xl9853_reset(void)
+ static void bg02_enter_sleep(void)
+ {
+     lcd_write_cmd(0x28, NULL, 0);
+-    bg02_delay_2ms(60);
++    bg02_delay_2ms(10);
+     lcd_write_cmd(0x10, NULL, 0);
+-    bg02_delay_2ms(60);
++    bg02_delay_2ms(10);
+ }
+ 
+ static void bg02_exit_sleep(void)
