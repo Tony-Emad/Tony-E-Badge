@@ -1,120 +1,85 @@
-# Tony E-Badge — Custom Firmware for BG02
+# Tony E-Badge
 
-**Turn your RAYLAMON BG02 round E-Badge into a more capable, customizable Bluetooth gadget — while keeping SuperBand app compatibility.**
+An open-source firmware experiment for the RAYLAMON BG02 round Bluetooth badge.
 
-Tony E-Badge is an independent, MIT-licensed custom firmware project for the BG02 (`LJ733_MB_V1.5`, JieLi AC7076A6). It includes a 240×240 round touch interface with frosted-glass radial menu, Control Center status shade, card-based settings, 16 built-in touch games, A/B atomic crash-safe flash storage, wireless BLE OTA updates, a Python debug console, a portable FitPro protocol core and a standalone UI simulator.
+The useful part of this project is not the list of games. It is the work needed to make a different interface speak the badge's FitPro/SuperBand media protocol while keeping a small, failure-tolerant media store.
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE) [![Target: BG02](https://img.shields.io/badge/Target-BG02-6d5dfc)](#supported-hardware) [![SuperBand compatibility](https://img.shields.io/badge/SuperBand-iOS%20%26%20Android-16803c)](#superband-compatibility)
+**[Try the browser simulator](https://tony-emad.github.io/Tony-E-Badge/) · [Read the protocol notes](docs/PROTOCOL.md) · [Read the flashing warning](DISCLAIMER.md)**
 
-**[Live Browser Simulator](https://tony-emad.github.io/Tony-E-Badge/) · [Interface preview](#interface-preview) · [Flashing & pre-flash checklist](docs/FLASHING.md) · [Firmware & build setup](firmware/bg02/README.md) · [BLE protocol docs](docs/PROTOCOL.md) · [Request a feature](https://github.com/Tony-Emad/Tony-E-Badge/issues/new?template=question.yml)**
+## Start without hardware
 
-## Interface Preview
+Open the [live simulator](https://tony-emad.github.io/Tony-E-Badge/) and try the round UI, media gallery and simulated FitPro transfer flow. It runs in a browser and can also be downloaded as [`docs/index.html`](docs/index.html) for offline use.
 
-| Gallery | Radial Menu | Control Center Shade | Card-Based Settings |
-| :---: | :---: | :---: | :---: |
-| ![Gallery](docs/images/ui-gallery.png) | ![Radial Menu](docs/images/ui-radial-menu.png) | ![Control Center Shade](docs/images/ui-status-shade.png) | ![Settings](docs/images/ui-settings.png) |
+The simulator is a protocol/UI reference. It is not proof that an unknown BG02 revision can run the firmware.
 
-| 16 Touch Games | Ice Climber | Core Shield (360°) | Brick Breaker |
-| :---: | :---: | :---: | :---: |
-| ![16 Touch Games](docs/images/ui-games-menu.png) | ![Ice Climber](docs/images/ui-game-ice.png) | ![Core Shield](docs/images/ui-game-shield.png) | ![Brick Breaker](docs/images/ui-game-bricks.png) |
+## What is in this repository
 
-> [!WARNING]
-> Custom firmware can cause data loss or brick your device. This build targets only the verified **BG02 / LJ733_MB_V1.5 / 2 MiB flash / chip key 0xB165** hardware, originally running V35922. A Bluetooth device name alone is not sufficient to identify compatible hardware. Wireless rollback to stock is not available without an internal wired backup. Read the [disclaimer](DISCLAIMER.md) and [flashing guide](firmware/bg02/README.md) before installing.
+- A portable C FitPro receiver with a browser/WASM build.
+- Protocol notes for discovery, clock/storage queries, Find equipment and media transfer.
+- A 240×240 round UI with gallery, settings and small touch games.
+- An A/B directory for media metadata, with sequence numbers and CRC32 validation.
+- A Python BLE debug console for compatible Tony E-Badge firmware.
+- A pre-flash checklist and a Docker-based source-build path using a user-supplied JieLi SDK.
 
-## What can you do with Tony E-Badge?
+The repository is intentionally specific about what is and is not verified. If you only want to inspect the protocol or UI, you do not need to flash anything.
 
-| Feature | What's included |
+## Hardware warning
+
+> **Do not flash this because the Bluetooth name looks similar.** Custom firmware can erase data or brick the badge. The supported profile is the verified `LJ733_MB_V1.5` board with 2 MiB flash, chip key `0xB165`, and factory firmware `V35922`. Wireless rollback to stock is not available without a wired recovery backup.
+
+Read [`DISCLAIMER.md`](DISCLAIMER.md) and [`docs/FLASHING.md`](docs/FLASHING.md) completely before installing a firmware image.
+
+## Supported target
+
+| Part | Verified value |
 | --- | --- |
-| Round touchscreen UI | Full-screen photo/video gallery with ping-pong DMA & zero-tear transitions, frosted-glass radial menu with custom Gamepad icon, Control Center pull-down shade, card-based settings and power controls |
-| Control Center & Settings | Live battery bar, live BLE connection indicator (`Linked` / `On` / `Off`), one-tap BLE On/Off toggle to save battery, stepped `-`/`+` brightness and alert volume cards with per-press tone preview, and **Auto Lock** (locks Home touch after 10s with on-screen hint and live hold-to-unlock loader on the Home button, 1.5s) |
-| SuperBand compatibility | Photo and video/GIF transfer, time synchronization, Find equipment and media storage telemetry on iOS and Android |
-| Built-in games (16) | Balloon Pop, Tower Stack, Flappy Dot, Catch Stars, Color Ring, Brick Breaker, Whack-a-Mole, Space Dodge, Neon Pong, Target Rush, Core Shield, Jump Run, Ice Climber, Laser Tunnel, Meteor Blast and Gravity Flip — with smooth drag controls and touch exit |
-| Crash-safe media storage | Up to 6 uploads in 208 KiB (`0x1A6000..0x1DA000`) backed by an 8 KiB A/B atomic rollback directory (`0x1A4000` / `0x1A5000`, `seq` + `CRC32`) with built-in Format / `clear` recovery |
-| Power management | Configurable screen timeout (**Always On** default on Home, or `20s` / `60s` / `5m`), 50% default brightness, slower sleep polling (touch 150 ms) & 500 ms sleep BLE advertising, 20-min sleep auto power-off, instant full-frame wake and manual BLE On/Off toggle |
-| Wireless updates | BLE OTA (`qix rcsp-flash`) for subsequent compatible Tony E-Badge firmware builds |
-| Developer tools | BLE debug console (`7E400005`), Python CLI, live logs, battery/heap telemetry, C/WASM FitPro receiver, pre-flash verification guide and protocol docs |
+| Badge | RAYLAMON BG02, `LJ733_MB_V1.5` |
+| SoC | JieLi AC7076A6 / AC707N / BR35 (`pi32v2`) |
+| Flash | 2 MiB SPI NOR, `0x856015`, chip key `0xB165` |
+| Display | 240×240 round ST7789P3 |
+| Touch | CST816D over I²C0 |
+| Factory firmware | `V35922` |
 
-## Try it without hardware
+The 4 MiB E87/DG01 variants and unverified BG02 revisions are not supported.
 
-Open the **[Live Browser Simulator](https://tony-emad.github.io/Tony-E-Badge/)** directly in your browser to explore the 240×240 round interface and FitPro media-transfer workflow without a device. You can also download [index.html](https://raw.githubusercontent.com/Tony-Emad/Tony-E-Badge/main/docs/index.html) to run it completely offline.
+## The interesting technical pieces
 
-The simulator is a UI and protocol reference, not a guarantee of hardware compatibility.
+### FitPro media transfer
 
-## Supported hardware
+The receiver handles the UART GATT service (`7E400001/2/3/4`) and the media framing used by the tested SuperBand flow. The protocol notes describe the frame layout, sequence acknowledgements and retry behavior. The host-side harness in [`tests/test_fitpro.c`](tests/test_fitpro.c) uses fake NOR flash so failure cases can be inspected without risking a badge.
 
-| Component | Specification |
-| --- | --- |
-| Model / revision | RAYLAMON BG02 (`LJ733_MB_V1.5`, factory firmware `V35922`) |
-| SoC | JieLi AC7076A6 (`AC707N` / `BR35`, `pi32v2`) |
-| Flash | 2 MiB internal SPI NOR (`0x856015`, chip key `0xB165`) |
-| Display | 240×240 round SPI LCD (`ST7789P3`) |
-| Touch | CST816D over hardware I²C0 (`PA6` SCL / `PA5` SDA) |
-| Audio | Built-in Class-D speaker (no microphone on `LJ733_MB_V1.5`) |
-| Buttons | Two physical ADC buttons on `PB7` |
+### Small NOR media store
 
-**Not supported:** 4 MiB E87 / DG01 builds and unverified BG02 hardware revisions. Do not cross-flash firmware.
+The media region is only about 208 KiB. Metadata is committed to alternating 4 KiB directory sectors. On startup, the receiver validates both copies and selects the newest valid sequence; if the newest copy is damaged, it can fall back to the previous one. An interrupted write is not treated as a successful commit.
 
-## Download and install
+### UI and firmware
 
-- [BG02 v1.11.1 (.ufw)](firmware/bg02/tony-e-badge-bg02-v1.11.1.ufw)
-- [Pre-flash verification & BLE OTA flashing guide](docs/FLASHING.md)
-- [Firmware details, SHA-256 checksum and Docker build setup](firmware/bg02/README.md)
-- [Safety and recovery limitations](DISCLAIMER.md)
+The firmware sources, JieLi SDK patch and prebuilt images are under [`firmware/`](firmware/). The browser implementation lives under [`simulator/`](simulator/); the published page is [`docs/index.html`](docs/index.html).
 
-Before flashing, confirm the exact board revision, flash geometry and chip key. Make a verified wired backup of the stock firmware and understand recovery options. Disconnect SuperBand, remove stored media as instructed in the flashing guide and ensure adequate battery charge.
+## Firmware download
 
-For source builds, the project provides a JieLi SDK integration patch and Docker build configuration for Linux and macOS (including Apple Silicon). The proprietary vendor SDK itself is not bundled.
+- [BG02 v1.11.1 `.ufw`](firmware/bg02/tony-e-badge-bg02-v1.11.1.ufw)
+- [Pre-flash verification and BLE OTA guide](docs/FLASHING.md)
+- [Firmware build details and checksums](firmware/bg02/README.md)
+- [Safety limitations](DISCLAIMER.md)
 
-## SuperBand compatibility
+The vendor SDK and factory firmware dumps are not included. Confirm the exact board profile and make a verified wired backup before attempting an install.
 
-The project documents end-to-end testing with SuperBand on iOS and Android for the target hardware:
+## How to contribute
 
-- BLE discovery: `LJ733_V1_BadgeOK`, manufacturer company ID `0xAA01`, UART `7E400001/2/3/4`, DIS `180A` and Battery `180F`.
-- Single image push: 240×240 JPEG 4:4:4.
-- Video/GIF push: 240×240 MJPG AVI, with automatic chunk-retry recovery.
-- Clock sync, Find equipment, active dial information and storage telemetry.
+Useful contributions do not require owning a badge:
 
-See the [FitPro BLE protocol notes](docs/PROTOCOL.md) for GATT services, frame formats and verified commands.
+1. Try the [browser simulator](https://tony-emad.github.io/Tony-E-Badge/).
+2. Check the protocol notes against another FitPro/JieLi device.
+3. Open an issue with the exact board revision, factory firmware, phone OS and reproduction steps.
+4. Improve the host-side failure cases or the simulator, and include a short explanation of the behavior you changed.
 
-## Wireless BLE debugging and OTA
+Please do not submit a firmware report without the board revision. A similar Bluetooth name is not enough to identify compatible hardware.
 
-The firmware preserves the `AE00/AE01/AE02` RCSP OTA interface and 120 KiB loader staging window for subsequent compatible Tony E-Badge updates. The built-in debug characteristic `7E400005` supports logs, battery and heap telemetry, and commands such as `stat`, `log`, `ota` and `reboot`. From v1.11.4, `ota`, `reboot` and `clear` work only while Settings is open on the badge.
+## Current limits
 
-After installing compatible firmware, run the debug console from the repository root on macOS, Linux or Windows (Python 3.10+):
-
-```bash
-python3 -m pip install bleak
-python3 tools/tony_ble_debug.py --cmd stat
-```
-
-See [the debug console source](tools/tony_ble_debug.py) and [firmware documentation](firmware/bg02/README.md) for usage and all commands.
-
-## Repository layout
-
-| Path | Contents |
-| --- | --- |
-| [docs/FLASHING.md](docs/FLASHING.md) | Pre-flash build verification checklist, BLE OTA flashing steps and post-flash test guide |
-| [docs/BG02-STACK.md](docs/BG02-STACK.md) | LLVM linker stack-frame audit for BG02 |
-| [docs/PROTOCOL.md](docs/PROTOCOL.md) | SuperBand FitPro BLE protocol specification |
-| [firmware/bg02/](firmware/bg02/) | Prebuilt BLE OTA firmware, C source modules, SDK integration patch and Dockerfile |
-| [firmware/fitpro/](firmware/fitpro/) | Portable C/WASM FitPro receiver core |
-| [tools/](tools/) | Python BLE debug console |
-| [simulator/](simulator/) | Simulator sources (`app.js`, `shell.html`); the built page is `docs/index.html` |
-| [tests/](tests/) | Host tests for the BLE receiver and media storage |
-| [docs/](docs/) | BLE and FitPro protocol documentation, flashing guide, and live GitHub Pages simulator |
-| [AGENTS.md](AGENTS.md) | Hardware constraints, flash layout, and build guide for AI coding agents |
-| [llms.txt](llms.txt) | Machine-readable project index for AI agents and LLMs |
-
-## Feedback, feature requests and contributions
-
-Have a BG02 badge, an idea for a new feature, or a specific use case? I'd love to hear from you.
-
-- [Ask a question or request a feature](https://github.com/Tony-Emad/Tony-E-Badge/issues/new?template=question.yml).
-- [Report a bug or share hardware compatibility results](https://github.com/Tony-Emad/Tony-E-Badge/issues/new/choose). Include the board revision, firmware version, phone OS and reproduction steps where relevant.
-- Pull requests, testing feedback and ideas are welcome.
-
-If this project helps you, consider starring the repository so other E-Badge owners can discover it.
+Camera capture, QR transfer, badge-to-badge transfer and a universal stock-recovery path are incomplete. The simulator accepts controlled local inputs and should not be read as a guarantee of physical behavior.
 
 ## License
 
-[MIT License](LICENSE) — Tony Emad. Proprietary vendor SDKs, factory firmware dumps and private signing keys are not included. Tony E-Badge is an independent community project, not an official RAYLAMON, JieLi or SuperBand product.
+[MIT](LICENSE). This is an independent community project, not an official RAYLAMON, JieLi or SuperBand product.
