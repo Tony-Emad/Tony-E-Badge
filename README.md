@@ -12,6 +12,18 @@ Open the [live simulator](https://tony-emad.github.io/Tony-E-Badge/) and try the
 
 The simulator is a protocol/UI reference. It is not proof that an unknown BG02 revision can run the firmware.
 
+## Interface preview
+
+These are screenshots from the Tony E-Badge interface and browser reference build:
+
+| Gallery | Radial menu | Control Center | Settings |
+| --- | --- | --- | --- |
+| ![Gallery](docs/images/ui-gallery.png) | ![Radial menu](docs/images/ui-radial-menu.png) | ![Control Center](docs/images/ui-status-shade.png) | ![Settings](docs/images/ui-settings.png) |
+
+| Games menu | Brick Breaker | Ice Climber | Core Shield |
+| --- | --- | --- | --- |
+| ![Games menu](docs/images/ui-games-menu.png) | ![Brick Breaker](docs/images/ui-game-bricks.png) | ![Ice Climber](docs/images/ui-game-ice.png) | ![Core Shield](docs/images/ui-game-shield.png) |
+
 ## What is in this repository
 
 - A portable C FitPro receiver with a browser/WASM build.
