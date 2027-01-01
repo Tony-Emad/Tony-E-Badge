@@ -60,6 +60,8 @@ The 4 MiB E87/DG01 variants and unverified BG02 revisions are not supported.
 
 The receiver handles the UART GATT service (`7E400001/2/3/4`) and the media framing used by the tested SuperBand flow. The protocol notes describe the frame layout, sequence acknowledgements and retry behavior. The host-side harness in [`tests/test_fitpro.c`](tests/test_fitpro.c) uses fake NOR flash so failure cases can be inspected without risking a badge.
 
+The reasoning behind those cases is documented in [`docs/FAILURE-INJECTION.md`](docs/FAILURE-INJECTION.md).
+
 ### Small NOR media store
 
 The media region is only about 208 KiB. Metadata is committed to alternating 4 KiB directory sectors. On startup, the receiver validates both copies and selects the newest valid sequence; if the newest copy is damaged, it can fall back to the previous one. An interrupted write is not treated as a successful commit.
